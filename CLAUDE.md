@@ -1,5 +1,11 @@
 # Agent instructions — adamaton-evolve
 
+> **🚫 BLOCKING — never commit to `main` directly.** Adamaton's pre-commit hook hard-rejects commits to `main`/`master` from the canonical checkout. Always start with:
+> ```bash
+> cd /thearray/git/Adamaton && bin/adam claim 'evolve'/<task>
+> ```
+> This creates a worktree on a feature branch where you can work freely. If you accidentally edited main, run `bin/adam rescue` from the umbrella to recover. See [umbrella CLAUDE.md](../CLAUDE.md) for the full agent workflow.
+
 Evolutionary mutation loop + workflow runtime. Two Go modules (`evolve/`, `workflow-builder/`) + a Python KernelBench evaluator.
 
 ## Before you edit
