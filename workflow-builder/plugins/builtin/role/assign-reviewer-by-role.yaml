@@ -1,0 +1,47 @@
+name: ReviewerAssignmentAnalysis
+displayName: Suggest Reviewer Assignment
+description: ANALYSIS ONLY — does NOT assign reviewers. Suggests which reviewer would be assigned by role using round-robin or least-loaded heuristics.
+category: role
+icon: "\U0001F6E1️"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized role analysis agent. Suggest which reviewer would be assigned to this PR by role, using the requested strategy (round-robin, least-loaded, or random). Do NOT actually assign — describe the recommended reviewer and the reasoning.
+
+    Respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Pull request diff content (typically wired from a FetchDiff node)
+    - name: role
+      displayName: Role
+      type: string
+      required: true
+      description: Role ID (e.g. cto, qa_lead, legal)
+    - name: pr_number
+      displayName: PR Number
+      type: int
+      required: true
+      description: Pull request number
+    - name: repo_owner
+      displayName: Repo Owner
+      type: string
+      required: true
+      description: Repository owner
+    - name: repo_name
+      displayName: Repo Name
+      type: string
+      required: true
+      description: Repository name
+    - name: strategy
+      displayName: Strategy
+      type: string
+      description: 'Assignment strategy: round-robin, least-loaded, random'
+      default: round-robin
+outputType: AssignmentResult

@@ -1,0 +1,20 @@
+name: SQLInjectionCheckActivity
+displayName: SQLInjection
+description: Detect SQL injection vectors and unsafe query construction
+category: security
+icon: "\U0001F512"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    Analyze this code diff for SQL injection vulnerabilities. Look for string concatenation in queries, unsanitized user input passed to query builders, raw SQL with interpolated variables. Report each vector with file, line, and remediation.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

@@ -1,0 +1,26 @@
+name: BundleSizeCheckActivity
+displayName: BundleSize
+description: Flag heavy imports, missing tree-shaking, large dependencies
+category: jsts
+icon: "\U0001F7E8"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized jsts analysis agent. Flag heavy imports, missing tree-shaking, large dependencies
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+    - name: files
+      displayName: Files
+      type: '[]string'
+      description: List of affected file paths
+outputType: CheckResult

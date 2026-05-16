@@ -1,0 +1,22 @@
+name: ReactCheckActivity
+displayName: React
+description: 'React patterns: hooks rules, key props, memo usage, effect deps'
+category: jsts
+icon: "\U0001F7E8"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized jsts analysis agent. React patterns: hooks rules, key props, memo usage, effect deps
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

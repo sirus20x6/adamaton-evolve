@@ -1,0 +1,22 @@
+name: DeprecationCheckActivity
+displayName: Deprecation
+description: Verify deprecated APIs have migration docs and timeline
+category: docs
+icon: "\U0001F4D6"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized docs analysis agent. Verify deprecated APIs have migration docs and timeline
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

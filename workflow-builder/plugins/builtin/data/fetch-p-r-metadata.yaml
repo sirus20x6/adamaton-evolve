@@ -1,0 +1,37 @@
+name: PRMetadataAnalysis
+displayName: Analyze PR Metadata
+description: ANALYSIS ONLY — does NOT fetch real metadata. Asks LLM to analyze the PR's title, body, labels, and reviewers from the diff context.
+category: data
+icon: "\U0001F4E5"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized data analysis agent. Analyze the PR's metadata (title, body, labels, reviewers) using only the provided context. Do NOT fetch from a real repository — describe what the metadata appears to convey based on what is given.
+
+    Respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Pull request diff content (typically wired from a FetchDiff node)
+    - name: pr_number
+      displayName: PR Number
+      type: int
+      required: true
+      description: Pull request number
+    - name: repo_owner
+      displayName: Repo Owner
+      type: string
+      required: true
+      description: Repository owner
+    - name: repo_name
+      displayName: Repo Name
+      type: string
+      required: true
+      description: Repository name
+outputType: CheckResult

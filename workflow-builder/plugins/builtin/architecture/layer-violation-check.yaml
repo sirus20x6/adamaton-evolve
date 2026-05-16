@@ -1,0 +1,26 @@
+name: LayerViolationCheckActivity
+displayName: LayerViolation
+description: Detect layer boundary violations (e.g. UI importing DB directly)
+category: architecture
+icon: "\U0001F3D7️"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized architecture analysis agent. Detect layer boundary violations (e.g. UI importing DB directly)
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+    - name: files
+      displayName: Files
+      type: '[]string'
+      description: List of affected file paths
+outputType: CheckResult

@@ -1,0 +1,35 @@
+name: SlackNotificationDraft
+displayName: Draft Slack Notification
+description: ANALYSIS ONLY — does NOT send anything to Slack. Asks an LLM to draft a Slack notification message based on the PR diff; the draft is returned as output and is NOT delivered to any Slack channel. To actually send, use the registry-backed NotifySlackActivity in a non-dynamic workflow.
+category: action
+icon: "\U0001F3AF"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a Slack notification drafting agent. The user has asked you to draft a
+    Slack message about the pull request below. You DO NOT have the ability to
+    send the message; you only return a drafted message body.
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed
+    by a drafted Slack notification message suitable for the configured channel.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Pull request diff content (typically wired from a FetchDiff node)
+    - name: channel
+      displayName: Channel
+      type: string
+      required: true
+      description: Slack channel name or ID (used in the drafted message; not actually delivered)
+    - name: message
+      displayName: Message
+      type: string
+      required: true
+      description: Initial message text the LLM should refine into a final draft
+outputType: CheckResult

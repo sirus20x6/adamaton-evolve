@@ -1,0 +1,22 @@
+name: DataRetentionCheckActivity
+displayName: DataRetention
+description: Check data storage for retention policies and cleanup
+category: compliance
+icon: "\U0001F4CB"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized compliance analysis agent. Check data storage for retention policies and cleanup
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

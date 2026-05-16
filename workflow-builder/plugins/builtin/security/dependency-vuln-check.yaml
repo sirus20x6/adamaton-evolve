@@ -1,0 +1,26 @@
+name: DependencyVulnCheckActivity
+displayName: DependencyVuln
+description: Check added dependencies for known CVEs
+category: security
+icon: "\U0001F512"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized security analysis agent. Check added dependencies for known CVEs
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+    - name: files
+      displayName: Files
+      type: '[]string'
+      description: List of affected file paths
+outputType: CheckResult

@@ -1,0 +1,22 @@
+name: MigrationSafetyCheckActivity
+displayName: MigrationSafety
+description: 'Check DB migrations for safety: rollback plan, data loss, locking'
+category: architecture
+icon: "\U0001F3D7️"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized architecture analysis agent. Check DB migrations for safety: rollback plan, data loss, locking
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

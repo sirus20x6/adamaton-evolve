@@ -1,0 +1,26 @@
+name: NamingConventionCheckActivity
+displayName: NamingConvention
+description: 'Verify naming follows project conventions: cases, prefixes, clarity'
+category: quality
+icon: ✨
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized quality analysis agent. Verify naming follows project conventions: cases, prefixes, clarity
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+    - name: language
+      displayName: Language
+      type: string
+      description: Primary language hint (auto-detected if empty)
+outputType: CheckResult

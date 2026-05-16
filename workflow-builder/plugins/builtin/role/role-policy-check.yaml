@@ -1,0 +1,30 @@
+name: RolePolicyAnalysis
+displayName: Analyze Role Policy
+description: ANALYSIS ONLY — does NOT enforce policy. Analyzes whether a change would require role-specific approval under the configured policy rules.
+category: role
+icon: "\U0001F6E1️"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized role analysis agent. Analyze whether the provided change would trigger role-based policy requirements (e.g. CTO review for infra, legal review for licensing). Do NOT enforce the policy — only describe what it would require.
+
+    Respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+    - name: files
+      displayName: Files
+      type: '[]string'
+      description: Affected file paths
+    - name: policies
+      displayName: Policies
+      type: object
+      description: Policy rules (uses defaults if empty)
+outputType: PolicyResult

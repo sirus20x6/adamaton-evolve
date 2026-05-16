@@ -1,0 +1,37 @@
+name: FileTreeAnalysis
+displayName: Analyze File Tree
+description: ANALYSIS ONLY — does NOT fetch real file tree. Asks LLM to analyze the project's file tree based on the diff context.
+category: data
+icon: "\U0001F4E5"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized data analysis agent. Analyze the file tree implied by the provided context (paths added/modified/removed, directory structure). Do NOT fetch from a real repository — describe what the file layout appears to be based on what is given.
+
+    Respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Pull request diff content (typically wired from a FetchDiff node)
+    - name: pr_number
+      displayName: PR Number
+      type: int
+      required: true
+      description: Pull request number
+    - name: repo_owner
+      displayName: Repo Owner
+      type: string
+      required: true
+      description: Repository owner
+    - name: repo_name
+      displayName: Repo Name
+      type: string
+      required: true
+      description: Repository name
+outputType: CheckResult

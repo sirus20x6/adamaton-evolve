@@ -1,0 +1,22 @@
+name: NodeSecurityCheckActivity
+displayName: NodeSecurity
+description: 'Node.js: path traversal, prototype pollution, eval, child_process'
+category: jsts
+icon: "\U0001F7E8"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized jsts analysis agent. Node.js: path traversal, prototype pollution, eval, child_process
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

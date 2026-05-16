@@ -1,0 +1,22 @@
+name: PythonTypeCheckActivity
+displayName: PythonType
+description: Verify type hints, mypy compatibility, and type narrowing
+category: python
+icon: "\U0001F40D"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized python analysis agent. Verify type hints, mypy compatibility, and type narrowing
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

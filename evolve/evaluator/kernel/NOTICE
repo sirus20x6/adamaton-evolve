@@ -1,0 +1,74 @@
+evolve/evaluator/kernel/ — third-party attributions
+====================================================
+
+This directory contains code and data ported from two upstream
+repositories. Each is preserved here verbatim or with light adaptation
+so the evolutionary loop can score candidate kernels offline. The
+adaptations are limited to (a) import path rewrites necessary to live
+inside evolve/evaluator/kernel/, and (b) hardware-specific defaults
+(RTX Pro 6000 Blackwell, sm_120) when timing baselines need to be
+regenerated.
+
+------------------------------------------------------------
+1) ScalingIntelligence/KernelBench — MIT License
+   https://github.com/ScalingIntelligence/KernelBench
+------------------------------------------------------------
+
+Copyright (c) 2023 Anne Ouyang, Simon Guo, Azalia Mirhoseini
+
+Full license text preserved at lib/LICENSE.kernelbench.
+
+Files derived from this repository, present under lib/:
+  - eval.py
+  - score.py
+  - timing.py
+  - dataset.py
+  - utils.py
+  - compile.py
+  - frameworks.py
+
+The src/kernelbench/ directory of the upstream repo is the canonical
+home of these modules. They implement the correctness + speedup
+evaluation pipeline (correctness check across n_correctness trials,
+do_bench-based timing across n_trial trials, and the fast_p metric
+documented at https://scalingintelligence.stanford.edu/blogs/kernelbench/).
+
+------------------------------------------------------------
+2) METR/KernelBenchFiltered — license not explicitly declared upstream
+   https://github.com/METR/KernelBenchFiltered
+------------------------------------------------------------
+
+Files derived from this repository, present under tasks/:
+  - tasks/level_1/  (91 PyTorch reference modules)
+  - tasks/level_2/  (80 PyTorch reference modules — fusion patterns)
+  - tasks/level_3/  (37 PyTorch reference modules — full architectures)
+  - tasks/level_5/  (14 PyTorch reference modules — frontier challenges)
+  - tasks/one_each_level.txt
+
+These tasks are the METR-filtered subset (222 tasks total) of the
+original 250-task KernelBench corpus, with quality filters applied as
+documented in the METR blog post
+("Measuring Automated Kernel Engineering",
+https://metr.org/blog/2025-02-14-measuring-automated-kernel-engineering/).
+
+The METR repository does not include an explicit LICENSE file. As a
+derivative work of the MIT-licensed ScalingIntelligence/KernelBench
+the task definitions are reproduced here under the assumption that
+MIT-compatible terms inherit absent explicit relicensing. If METR
+intends a different license, contact the project to clarify and the
+NOTICE will be updated accordingly.
+
+The METR repository also references three additional Python helper
+modules (resource_management.py, kb_util.py, tao_triton_util.py) and
+an `evaluate_solution.py` driver. Those helpers are NOT in the
+public METR tree and are NOT ported here; the evaluation pipeline used
+by evolve runs through the ScalingIntelligence/KernelBench eval.py
+above instead, which is self-contained.
+
+------------------------------------------------------------
+Local modifications
+------------------------------------------------------------
+
+Anything beyond verbatim port (hardware defaults, import path
+rewrites, run.py wrapper, pyproject.toml) is original work for the
+evo monorepo and inherits the repo's own license terms.

@@ -1,0 +1,51 @@
+name: MultiApprovalGateAnalysis
+displayName: Analyze Multi-Approval Gate
+description: ANALYSIS ONLY — does NOT require approvals or wait for them. Analyzes whether a change would need approvals from multiple roles.
+category: role
+icon: "\U0001F6E1️"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized role analysis agent. Analyze whether the provided change would require approval from multiple roles (and which roles would need to approve). Do NOT request approvals or wait for them — only describe what would be required.
+
+    Respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Pull request diff content (typically wired from a FetchDiff node)
+    - name: roles
+      displayName: Roles
+      type: '[]string'
+      required: true
+      description: Role IDs that must all approve
+    - name: pr_number
+      displayName: PR Number
+      type: int
+      required: true
+      description: Pull request number
+    - name: repo_owner
+      displayName: Repo Owner
+      type: string
+      required: true
+      description: Repository owner
+    - name: repo_name
+      displayName: Repo Name
+      type: string
+      required: true
+      description: Repository name
+    - name: message
+      displayName: Message
+      type: string
+      description: Custom approval request message
+    - name: timeout
+      displayName: Timeout
+      type: string
+      description: How long to wait (e.g. 48h)
+      default: 48h
+outputType: ApprovalResult

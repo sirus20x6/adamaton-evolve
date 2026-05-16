@@ -1,0 +1,37 @@
+name: BlockMergeAnalysis
+displayName: Analyze Block Merge
+description: ANALYSIS ONLY — does NOT block merge. Analyzes whether a merge should be blocked and explains the reasoning.
+category: action
+icon: "\U0001F3AF"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized action analysis agent. Analyze whether the provided change should have its merge blocked and describe the failing status checks that would justify the block. Do NOT actually block — only describe what would be blocked and why.
+
+    Respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Pull request diff content (typically wired from a FetchDiff node)
+    - name: pr_number
+      displayName: PR Number
+      type: int
+      required: true
+      description: Pull request number
+    - name: repo_owner
+      displayName: Repo Owner
+      type: string
+      required: true
+      description: Repository owner
+    - name: repo_name
+      displayName: Repo Name
+      type: string
+      required: true
+      description: Repository name
+outputType: error

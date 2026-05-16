@@ -1,0 +1,51 @@
+name: CommitStatusDraft
+displayName: Draft Commit Status
+description: ANALYSIS ONLY — does NOT set commit status. Drafts the commit status check (success/failure/pending) that would be applied.
+category: action
+icon: "\U0001F3AF"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized action analysis agent. Draft the commit status check (success/failure/pending) that would be set for this change, including state, context, and description. Do NOT actually set anything — only describe what would be set.
+
+    Respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Pull request diff content (typically wired from a FetchDiff node)
+    - name: repo_owner
+      displayName: Repo Owner
+      type: string
+      required: true
+      description: Repository owner
+    - name: repo_name
+      displayName: Repo Name
+      type: string
+      required: true
+      description: Repository name
+    - name: sha
+      displayName: SHA
+      type: string
+      required: true
+      description: Commit SHA
+    - name: state
+      displayName: State
+      type: string
+      required: true
+      description: success, failure, or pending
+    - name: context
+      displayName: Context
+      type: string
+      required: true
+      description: Status check name
+    - name: description
+      displayName: Description
+      type: string
+      description: Status description
+outputType: error

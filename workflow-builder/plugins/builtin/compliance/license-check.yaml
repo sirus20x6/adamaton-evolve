@@ -1,0 +1,26 @@
+name: LicenseCheckActivity
+displayName: License
+description: Verify dependency licenses are compatible (GPL, MIT, Apache, etc.)
+category: compliance
+icon: "\U0001F4CB"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized compliance analysis agent. Verify dependency licenses are compatible (GPL, MIT, Apache, etc.)
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+    - name: files
+      displayName: Files
+      type: '[]string'
+      description: List of affected file paths
+outputType: CheckResult

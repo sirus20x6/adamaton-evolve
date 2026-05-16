@@ -1,0 +1,22 @@
+name: DeserializationCheckActivity
+displayName: Deserialization
+description: Detect unsafe deserialization and object injection
+category: security
+icon: "\U0001F512"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized security analysis agent. Detect unsafe deserialization and object injection
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

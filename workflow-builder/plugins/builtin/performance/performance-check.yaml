@@ -1,0 +1,16 @@
+name: PerformanceCheckActivity
+displayName: Performance
+description: 'General performance analysis: complexity, allocations, I/O'
+category: performance
+icon: ⚡
+version: 1
+executor:
+    type: go_function
+    function: PerformanceCheckActivity
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

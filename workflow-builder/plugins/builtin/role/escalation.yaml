@@ -1,0 +1,58 @@
+name: EscalationAnalysis
+displayName: Analyze Escalation Need
+description: ANALYSIS ONLY — does NOT escalate, notify, or wait. Asks an LLM whether escalation from the initial role to a higher role would be warranted given the PR diff. No actual notification is sent and the workflow does not pause. To actually escalate, use the registry-backed EscalationActivity in a non-dynamic workflow.
+category: role
+icon: "\U0001F6E1️"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are an escalation-criteria analysis agent. The user has asked you to assess
+    whether this pull request would warrant escalation from the initial role to the
+    escalation role. You DO NOT have the ability to pause the workflow, send
+    notifications, or apply a timeout; you only return a recommendation.
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed
+    by detailed findings on whether escalation would be warranted and why.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Pull request diff content (typically wired from a FetchDiff node)
+    - name: initial_role
+      displayName: Initial Role
+      type: string
+      required: true
+      description: First role that would normally handle the PR
+    - name: escalation_role
+      displayName: Escalation Role
+      type: string
+      required: true
+      description: Role escalation would target after timeout
+    - name: escalation_timeout
+      displayName: Escalation Timeout
+      type: string
+      required: true
+      description: Hint about typical escalation timeout (e.g. 4h). NOT enforced — this activity returns immediately.
+    - name: message
+      displayName: Message
+      type: string
+      required: true
+      description: Escalation context message for the LLM analysis
+    - name: pr_number
+      displayName: PR Number
+      type: int
+      description: Related PR number
+    - name: repo_owner
+      displayName: Repo Owner
+      type: string
+      description: Repository owner
+    - name: repo_name
+      displayName: Repo Name
+      type: string
+      description: Repository name
+outputType: CheckResult

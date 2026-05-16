@@ -1,0 +1,46 @@
+name: ParallelDelegationAnalysis
+displayName: Analyze Parallel Delegation
+description: ANALYSIS ONLY — does NOT actually delegate. Analyzes a fan-out plan that would send the same prompt to multiple agents in parallel.
+category: resource
+icon: "\U0001F916"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized resource analysis agent. Analyze the proposed parallel-delegation plan: which agents would receive the prompt simultaneously, the selection strategy (first-complete, best-result, or all), and the rationale. Do NOT actually fan out anything — produce a plan, not a dispatch.
+
+    Respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Pull request diff content (typically wired from a FetchDiff node)
+    - name: prompt
+      displayName: Prompt
+      type: string
+      required: true
+      description: Prompt to send to all agents
+    - name: agents
+      displayName: Agents
+      type: '[]string'
+      required: true
+      description: Agents to run in parallel
+    - name: strategy
+      displayName: Strategy
+      type: string
+      description: first-complete, best-result, or all
+      default: first-complete
+    - name: working_dir
+      displayName: Working DIR
+      type: string
+      description: Working directory
+    - name: timeout_seconds
+      displayName: Timeout Seconds
+      type: int
+      description: Timeout per agent
+      default: 300
+outputType: '[]DelegationResult'

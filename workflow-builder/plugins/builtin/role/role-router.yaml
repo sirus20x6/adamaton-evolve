@@ -1,0 +1,32 @@
+name: RoleRoutingAnalysis
+displayName: Analyze Role Routing
+description: ANALYSIS ONLY — does NOT route. Suggests routing decisions for a workflow based on the reviewer's role.
+category: role
+icon: "\U0001F6E1️"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized role analysis agent. Suggest which workflow branch the change should be routed to based on the reviewer's role. Do NOT actually route — describe the recommended branch and the reasoning.
+
+    Respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Pull request diff content (typically wired from a FetchDiff node)
+    - name: reviewer_role
+      displayName: Reviewer Role
+      type: string
+      required: true
+      description: Role of the current reviewer
+    - name: role_branches
+      displayName: Role Branches
+      type: object
+      required: true
+      description: Map of role ID to target node ID
+outputType: string

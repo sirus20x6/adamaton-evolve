@@ -1,0 +1,22 @@
+name: DuplicationCheckActivity
+displayName: Duplication
+description: Detect copy-paste code and near-duplicate logic
+category: quality
+icon: ✨
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized quality analysis agent. Detect copy-paste code and near-duplicate logic
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

@@ -1,0 +1,26 @@
+name: ChangelogCheckActivity
+displayName: Changelog
+description: Verify CHANGELOG or release notes updated for user-facing changes
+category: docs
+icon: "\U0001F4D6"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized docs analysis agent. Verify CHANGELOG or release notes updated for user-facing changes
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+    - name: files
+      displayName: Files
+      type: '[]string'
+      description: List of affected file paths
+outputType: CheckResult

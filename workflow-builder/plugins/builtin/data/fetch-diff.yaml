@@ -1,0 +1,26 @@
+name: FetchDiffActivity
+displayName: FetchDiff
+description: Fetch PR diff via MCP server
+category: data
+icon: "\U0001F4E5"
+version: 1
+executor:
+    type: go_function
+    function: FetchDiffActivity
+properties:
+    - name: pr_number
+      displayName: PR Number
+      type: int
+      required: true
+      description: Pull request number
+    - name: repo_owner
+      displayName: Repo Owner
+      type: string
+      required: true
+      description: Repository owner
+    - name: repo_name
+      displayName: Repo Name
+      type: string
+      required: true
+      description: Repository name
+outputType: string

@@ -1,0 +1,22 @@
+name: WCAGCheckActivity
+displayName: WCAG
+description: 'WCAG 2.1 compliance: contrast, focus, labels, landmarks'
+category: a11y
+icon: ♿
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized a11y analysis agent. WCAG 2.1 compliance: contrast, focus, labels, landmarks
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

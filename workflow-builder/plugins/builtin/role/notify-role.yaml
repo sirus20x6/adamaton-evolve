@@ -1,0 +1,49 @@
+name: RoleNotificationDraft
+displayName: Draft Role Notification
+description: ANALYSIS ONLY — does NOT send anything. Drafts a notification for users with a specific role and suggests who would be notified.
+category: role
+icon: "\U0001F6E1️"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized role analysis agent. Draft a notification message for users with the given role and suggest who would be notified. Do NOT send anything — describe the recipients and the message body that would be sent.
+
+    Respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Pull request diff content (typically wired from a FetchDiff node)
+    - name: role
+      displayName: Role
+      type: string
+      required: true
+      description: Role ID (e.g. cto, qa_lead, legal)
+    - name: message
+      displayName: Message
+      type: string
+      required: true
+      description: Notification message
+    - name: channel
+      displayName: Channel
+      type: string
+      description: 'Notification channel: email, slack, or both'
+      default: slack
+    - name: pr_number
+      displayName: PR Number
+      type: int
+      description: Related PR number for context
+    - name: repo_owner
+      displayName: Repo Owner
+      type: string
+      description: Repository owner for context
+    - name: repo_name
+      displayName: Repo Name
+      type: string
+      description: Repository name for context
+outputType: error

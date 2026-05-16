@@ -1,0 +1,22 @@
+name: DockerfileCheckActivity
+displayName: Dockerfile
+description: 'Audit Dockerfile: layer caching, multi-stage, non-root, .dockerignore'
+category: devops
+icon: ☁️
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized devops analysis agent. Audit Dockerfile: layer caching, multi-stage, non-root, .dockerignore
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

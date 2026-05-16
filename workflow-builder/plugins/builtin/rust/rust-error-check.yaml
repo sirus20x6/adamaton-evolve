@@ -1,0 +1,22 @@
+name: RustErrorCheckActivity
+displayName: RustError
+description: 'Check error handling: Result usage, thiserror/anyhow, no unwrap in lib'
+category: rust
+icon: "\U0001F980"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized rust analysis agent. Check error handling: Result usage, thiserror/anyhow, no unwrap in lib
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

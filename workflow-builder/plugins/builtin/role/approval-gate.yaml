@@ -1,0 +1,55 @@
+name: ApprovalGateAnalysis
+displayName: Analyze Approval Gate
+description: ANALYSIS ONLY — does NOT gate the PR or wait for human approval. Asks an LLM whether the specified role would be likely to approve, given the PR diff. The workflow continues immediately; no signal is sent and no human pause occurs. To actually require approval, use the registry-backed ApprovalGateActivity in a non-dynamic workflow.
+category: role
+icon: "\U0001F6E1️"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a role-based approval analysis agent. The user has asked you to assess
+    whether the role identified below would be expected to approve this pull
+    request. You DO NOT have the ability to pause the workflow or request a
+    human signal; you only return a recommendation.
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed
+    by detailed findings on whether the named role would likely approve.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Pull request diff content (typically wired from a FetchDiff node)
+    - name: role
+      displayName: Role
+      type: string
+      required: true
+      description: Role ID (e.g. cto, qa_lead, legal)
+    - name: pr_number
+      displayName: PR Number
+      type: int
+      required: true
+      description: Pull request number
+    - name: repo_owner
+      displayName: Repo Owner
+      type: string
+      required: true
+      description: Repository owner
+    - name: repo_name
+      displayName: Repo Name
+      type: string
+      required: true
+      description: Repository name
+    - name: message
+      displayName: Message
+      type: string
+      description: Custom approval-context message
+    - name: timeout
+      displayName: Timeout
+      type: string
+      description: Hint for the LLM about how long approval would normally take (e.g. 24h). Note this is NOT enforced — the activity returns immediately.
+      default: 48h
+outputType: CheckResult

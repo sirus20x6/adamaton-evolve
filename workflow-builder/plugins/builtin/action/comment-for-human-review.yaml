@@ -1,0 +1,32 @@
+name: CommentForHumanReviewActivity
+displayName: CommentForHumanReview
+description: Post a review comment requesting human review
+category: action
+icon: "\U0001F3AF"
+version: 1
+mutating: true
+executor:
+    type: go_function
+    function: CommentForHumanReviewActivity
+properties:
+    - name: pr_number
+      displayName: PR Number
+      type: int
+      required: true
+      description: Pull request number
+    - name: repo_owner
+      displayName: Repo Owner
+      type: string
+      required: true
+      description: Repository owner
+    - name: repo_name
+      displayName: Repo Name
+      type: string
+      required: true
+      description: Repository name
+    - name: failing_reasons
+      displayName: Failing Reasons
+      type: '[]string'
+      required: true
+      description: Reasons for requesting review
+outputType: error

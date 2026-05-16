@@ -1,0 +1,22 @@
+name: MockingCheckActivity
+displayName: Mocking
+description: 'Verify mock usage: no mocking at integration boundaries, proper stubs'
+category: testing
+icon: "\U0001F9EA"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized testing analysis agent. Verify mock usage: no mocking at integration boundaries, proper stubs
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

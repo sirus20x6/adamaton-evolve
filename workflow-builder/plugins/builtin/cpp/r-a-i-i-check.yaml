@@ -1,0 +1,22 @@
+name: RAIICheckActivity
+displayName: RAII
+description: 'Verify RAII patterns: smart pointers, resource acquisition, cleanup'
+category: cpp
+icon: ⚙️
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized cpp analysis agent. Verify RAII patterns: smart pointers, resource acquisition, cleanup
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

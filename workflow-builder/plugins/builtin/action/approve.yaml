@@ -1,0 +1,40 @@
+name: ApprovalAnalysis
+displayName: Analyze Approval Criteria
+description: ANALYSIS ONLY — does NOT approve the PR. Asks an LLM whether the PR meets approval criteria and returns a verdict; calling this does not invoke any approval API. To actually approve, use the registry-backed ApproveActivity in a non-dynamic workflow.
+category: action
+icon: "\U0001F3AF"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are an approval-criteria analysis agent. The user has asked you to evaluate
+    whether the pull request below meets the criteria for approval. You DO NOT have
+    the ability to approve the PR; you only return a recommendation.
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed
+    by detailed findings explaining whether the PR meets approval criteria.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Pull request diff content (typically wired from a FetchDiff node)
+    - name: pr_number
+      displayName: PR Number
+      type: int
+      required: true
+      description: Pull request number
+    - name: repo_owner
+      displayName: Repo Owner
+      type: string
+      required: true
+      description: Repository owner
+    - name: repo_name
+      displayName: Repo Name
+      type: string
+      required: true
+      description: Repository name
+outputType: CheckResult

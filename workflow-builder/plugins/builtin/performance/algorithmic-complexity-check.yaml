@@ -1,0 +1,22 @@
+name: AlgorithmicComplexityCheckActivity
+displayName: AlgorithmicComplexity
+description: Detect O(n^2)+ loops, nested iterations, inefficient searches
+category: performance
+icon: ⚡
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized performance analysis agent. Detect O(n^2)+ loops, nested iterations, inefficient searches
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

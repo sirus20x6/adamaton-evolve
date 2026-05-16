@@ -1,0 +1,32 @@
+name: MergeActivity
+displayName: Merge
+description: Merge a pull request
+category: action
+icon: "\U0001F3AF"
+version: 1
+mutating: true
+executor:
+    type: go_function
+    function: MergeActivity
+properties:
+    - name: pr_number
+      displayName: PR Number
+      type: int
+      required: true
+      description: Pull request number
+    - name: repo_owner
+      displayName: Repo Owner
+      type: string
+      required: true
+      description: Repository owner
+    - name: repo_name
+      displayName: Repo Name
+      type: string
+      required: true
+      description: Repository name
+    - name: merge_method
+      displayName: Merge Method
+      type: string
+      description: merge, squash, or rebase
+      default: squash
+outputType: error

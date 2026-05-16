@@ -1,0 +1,16 @@
+name: SecurityCheckActivity
+displayName: Security
+description: General security vulnerability scan (OWASP top 10)
+category: security
+icon: "\U0001F512"
+version: 1
+executor:
+    type: go_function
+    function: SecurityCheckActivity
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

@@ -1,0 +1,14 @@
+{
+  "name": "gogents-n8n-bridge",
+  "version": "1.0.0",
+  "description": "n8n node execution bridge for GoGents workflow builder",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "describe": "node describe.js"
+  },
+  "dependencies": {
+    "express": "^4.21.0"
+  }
+}

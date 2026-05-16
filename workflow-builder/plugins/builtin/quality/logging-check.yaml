@@ -1,0 +1,22 @@
+name: LoggingCheckActivity
+displayName: Logging
+description: 'Verify logging: appropriate levels, no sensitive data, structured fields'
+category: quality
+icon: ✨
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized quality analysis agent. Verify logging: appropriate levels, no sensitive data, structured fields
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

@@ -1,0 +1,22 @@
+name: CrossCompileCheckActivity
+displayName: CrossCompile
+description: Check for platform-specific code that breaks cross-compilation
+category: build
+icon: "\U0001F528"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized build analysis agent. Check for platform-specific code that breaks cross-compilation
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

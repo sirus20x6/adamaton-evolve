@@ -1,0 +1,22 @@
+name: GoErrorHandlingCheckActivity
+displayName: GoErrorHandling
+description: Verify Go error wrapping, sentinel errors, and no silent discards
+category: go
+icon: "\U0001F439"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized go analysis agent. Verify Go error wrapping, sentinel errors, and no silent discards
+
+    Analyze the provided input and respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Diff content to analyze
+outputType: CheckResult

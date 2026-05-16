@@ -1,0 +1,52 @@
+name: QuorumApprovalGateAnalysis
+displayName: Analyze Quorum Approval
+description: ANALYSIS ONLY — does NOT enforce quorum semantics. Analyzes whether a change would need N-of-M role approvals (e.g. 2 of 3 leads).
+category: role
+icon: "\U0001F6E1️"
+version: 1
+executor:
+    type: agent_prompt
+    agent: codex
+prompt: |-
+    You are a specialized role analysis agent. Analyze whether the provided change would require N-of-M role approvals and describe who would need to sign off. Do NOT enforce quorum or wait for votes — only describe the requirement.
+
+    Respond with VERDICT: PASS/FAIL/WARNING, followed by detailed findings.
+
+    {{.diff}}
+properties:
+    - name: diff
+      displayName: Diff
+      type: string
+      required: true
+      description: Pull request diff content (typically wired from a FetchDiff node)
+    - name: roles
+      displayName: Roles
+      type: '[]string'
+      required: true
+      description: Pool of eligible role IDs
+    - name: required_count
+      displayName: Required Count
+      type: int
+      required: true
+      description: Number of approvals needed
+    - name: pr_number
+      displayName: PR Number
+      type: int
+      required: true
+      description: Pull request number
+    - name: repo_owner
+      displayName: Repo Owner
+      type: string
+      required: true
+      description: Repository owner
+    - name: repo_name
+      displayName: Repo Name
+      type: string
+      required: true
+      description: Repository name
+    - name: timeout
+      displayName: Timeout
+      type: string
+      description: How long to wait (e.g. 48h)
+      default: 48h
+outputType: ApprovalResult
