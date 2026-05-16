@@ -17,11 +17,11 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
 
-	"github.com/sirus20x6/adamomaton-core/octen"
-	"github.com/sirus20x6/adamomaton-core/workerregistry"
-	"github.com/sirus20x6/adamomaton-evolve/evolve/activities"
-	"github.com/sirus20x6/adamomaton-evolve/evolve/store"
-	"github.com/sirus20x6/adamomaton-evolve/evolve/workflows"
+	"github.com/sirus20x6/adamaton-core/octen"
+	"github.com/sirus20x6/adamaton-core/workerregistry"
+	"github.com/sirus20x6/adamaton-evolve/evolve/activities"
+	"github.com/sirus20x6/adamaton-evolve/evolve/store"
+	"github.com/sirus20x6/adamaton-evolve/evolve/workflows"
 )
 
 const (

@@ -1,4 +1,4 @@
-# adamomaton-evolve
+# adamaton-evolve
 
 Evolutionary code-mutation loop. Two Go modules: `evolve/` (the mutation/eval/select loop + KernelBench evaluator) and `workflow-builder/` (the visual workflow definition + runtime + 19 built-in plugin nodes).
 
@@ -48,4 +48,4 @@ cd <module> && go test ./...
 
 ## Where this fits
 
-`evo-worker` runs on the `blackwell` GPU host (KernelBench evals need CUDA). The loop writes to `evo.insights` shared with `deepresearch`. The dashboard reads everything via Postgres for the `/evo` page (no HTTP from evolve out). Depends on `adamomaton-core`. See `docs/ARCHITECTURE.md` in the umbrella.
+`evo-worker` runs on the `blackwell` GPU host (KernelBench evals need CUDA). The loop writes to `evo.insights` shared with `deepresearch`. The dashboard reads everything via Postgres for the `/evo` page (no HTTP from evolve out). Depends on `adamaton-core`. See `docs/ARCHITECTURE.md` in the umbrella.

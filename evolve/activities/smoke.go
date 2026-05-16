@@ -9,7 +9,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 
-	"github.com/sirus20x6/adamomaton-evolve/evolve/store"
+	"github.com/sirus20x6/adamaton-evolve/evolve/store"
 )
 
 // SmokeActivities groups Temporal activity methods that depend on the

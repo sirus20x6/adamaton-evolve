@@ -27,7 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sirus20x6/adamomaton-evolve/workflow-builder/pluginloader"
+	"github.com/sirus20x6/adamaton-evolve/workflow-builder/pluginloader"
 	"gopkg.in/yaml.v3"
 )
 

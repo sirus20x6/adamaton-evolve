@@ -5,9 +5,9 @@ import (
 	"sync"
 
 	"github.com/sirupsen/logrus"
-	"github.com/sirus20x6/adamomaton-evolve/workflow-builder/activities"
-	"github.com/sirus20x6/adamomaton-evolve/workflow-builder/executor"
-	"github.com/sirus20x6/adamomaton-evolve/workflow-builder/pluginloader"
+	"github.com/sirus20x6/adamaton-evolve/workflow-builder/activities"
+	"github.com/sirus20x6/adamaton-evolve/workflow-builder/executor"
+	"github.com/sirus20x6/adamaton-evolve/workflow-builder/pluginloader"
 )
 
 // wireOnce guards wirePluginExecutor so a second call (from a test, a

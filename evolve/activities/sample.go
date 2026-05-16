@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/sirupsen/logrus"
 
-	"github.com/sirus20x6/adamomaton-evolve/evolve/store"
+	"github.com/sirus20x6/adamaton-evolve/evolve/store"
 )
 
 // SampleParentInput identifies the run + the seed program to fall back

@@ -1,6 +1,6 @@
 package workflows
 
-import "github.com/sirus20x6/adamomaton-evolve/evolve/activities"
+import "github.com/sirus20x6/adamaton-evolve/evolve/activities"
 
 // summarisePromptForMemory builds a short query string from the parent
 // + system message. We can't run the embedder inside the deterministic

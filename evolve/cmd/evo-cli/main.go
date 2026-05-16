@@ -24,8 +24,8 @@ import (
 	"github.com/sirupsen/logrus"
 	"go.temporal.io/sdk/client"
 
-	"github.com/sirus20x6/adamomaton-evolve/evolve/store"
-	"github.com/sirus20x6/adamomaton-evolve/evolve/workflows"
+	"github.com/sirus20x6/adamaton-evolve/evolve/store"
+	"github.com/sirus20x6/adamaton-evolve/evolve/workflows"
 )
 
 const (

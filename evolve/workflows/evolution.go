@@ -7,7 +7,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/sirus20x6/adamomaton-evolve/evolve/activities"
+	"github.com/sirus20x6/adamaton-evolve/evolve/activities"
 )
 
 // EvolutionWorkflowInput drives a single-population evolutionary run.

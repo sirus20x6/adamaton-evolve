@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"text/template"
 
-	"github.com/sirus20x6/adamomaton-evolve/workflow-builder/pluginloader"
+	"github.com/sirus20x6/adamaton-evolve/workflow-builder/pluginloader"
 )
 
 // httpExecutorMaxBytes caps the response body the HTTP executor returns to a

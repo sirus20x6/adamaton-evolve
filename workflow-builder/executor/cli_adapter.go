@@ -3,8 +3,8 @@ package executor
 import (
 	"context"
 
-	"github.com/sirus20x6/adamomaton-core/executor/cli"
-	"github.com/sirus20x6/adamomaton-evolve/workflow-builder/pluginloader"
+	"github.com/sirus20x6/adamaton-core/executor/cli"
+	"github.com/sirus20x6/adamaton-evolve/workflow-builder/pluginloader"
 )
 
 // CLIPlugin wraps cli.CLIExecutor with the plugin-graph Execute surface

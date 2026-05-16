@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sirus20x6/adamomaton-evolve/workflow-builder/pluginloader"
+	"github.com/sirus20x6/adamaton-evolve/workflow-builder/pluginloader"
 )
 
 // TestHTTPExecutorRejectsPrivateIP confirms the SSRF guard refuses to send

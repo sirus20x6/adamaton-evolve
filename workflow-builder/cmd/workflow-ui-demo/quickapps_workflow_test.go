@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sirus20x6/adamomaton-evolve/workflow-builder/workflowstore"
+	"github.com/sirus20x6/adamaton-evolve/workflow-builder/workflowstore"
 )
 
 // TestExecuteQuickAppsWorkflow_IgnoresCallerSuppliedAppsDir verifies that an

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/sirus20x6/adamomaton-evolve/workflow-builder/activityregistry"
+	"github.com/sirus20x6/adamaton-evolve/workflow-builder/activityregistry"
 	"gopkg.in/yaml.v3"
 )
 

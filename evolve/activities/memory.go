@@ -14,8 +14,8 @@ import (
 	"github.com/pgvector/pgvector-go"
 	"github.com/sirupsen/logrus"
 
-	"github.com/sirus20x6/adamomaton-core/octen"
-	"github.com/sirus20x6/adamomaton-evolve/evolve/store"
+	"github.com/sirus20x6/adamaton-core/octen"
+	"github.com/sirus20x6/adamaton-evolve/evolve/store"
 )
 
 // MemoryQueryInput drives a single retrieval against evo.insights +

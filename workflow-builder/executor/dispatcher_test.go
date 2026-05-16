@@ -7,7 +7,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 
-	"github.com/sirus20x6/adamomaton-evolve/workflow-builder/pluginloader"
+	"github.com/sirus20x6/adamaton-evolve/workflow-builder/pluginloader"
 )
 
 // TestDispatcherUnknownNode confirms we get a clear error when the node name

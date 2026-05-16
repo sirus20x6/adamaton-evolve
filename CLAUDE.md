@@ -1,4 +1,4 @@
-# Agent instructions — adamomaton-evolve
+# Agent instructions — adamaton-evolve
 
 Evolutionary mutation loop + workflow runtime. Two Go modules (`evolve/`, `workflow-builder/`) + a Python KernelBench evaluator.
 

@@ -15,8 +15,8 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/sirus20x6/adamomaton-evolve/workflow-builder/workflowstore"
-	"github.com/sirus20x6/adamomaton-evolve/workflow-builder/workflows"
+	"github.com/sirus20x6/adamaton-evolve/workflow-builder/workflowstore"
+	"github.com/sirus20x6/adamaton-evolve/workflow-builder/workflows"
 )
 
 // ValidateDynamicWorkflowDefinition checks that a workflow definition JSON
