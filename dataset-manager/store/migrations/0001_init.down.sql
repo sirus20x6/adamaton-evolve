@@ -1,0 +1,9 @@
+DROP TABLE IF EXISTS evo_datasets.quality_observations;
+DROP TABLE IF EXISTS evo_datasets.split_assignments;
+DROP TABLE IF EXISTS evo_datasets.dataset_splits;
+DROP TABLE IF EXISTS evo_datasets.dataset_tags;
+DROP TABLE IF EXISTS evo_datasets.dataset_files;
+DROP TABLE IF EXISTS evo_datasets.dataset_sources;
+DROP TABLE IF EXISTS evo_datasets.dataset_versions;
+DROP TABLE IF EXISTS evo_datasets.datasets;
+DROP SCHEMA IF EXISTS evo_datasets;
