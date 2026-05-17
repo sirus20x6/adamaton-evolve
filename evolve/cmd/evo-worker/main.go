@@ -19,9 +19,8 @@ import (
 
 	"github.com/sirus20x6/adamaton-core/octen"
 	"github.com/sirus20x6/adamaton-core/workerregistry"
-	"github.com/sirus20x6/adamaton-evolve/evolve/activities"
 	"github.com/sirus20x6/adamaton-evolve/evolve/store"
-	"github.com/sirus20x6/adamaton-evolve/evolve/workflows"
+	"github.com/sirus20x6/adamaton-evolve/evolve/workerentry"
 )
 
 const (
@@ -78,34 +77,24 @@ func main() {
 
 	w := worker.New(c, taskQueue, worker.Options{Identity: "evo-worker"})
 
-	w.RegisterWorkflow(workflows.SmokeWorkflow)
-	w.RegisterWorkflow(workflows.EvaluateWorkflow)
-	w.RegisterWorkflow(workflows.EvolutionWorkflow)
-
-	w.RegisterActivity(&activities.SmokeActivities{Store: st, Logger: logger})
-	w.RegisterActivity(&activities.PersistActivities{Store: st, Logger: logger})
-	w.RegisterActivity(&activities.SampleActivities{Store: st, Logger: logger})
-	w.RegisterActivity(&activities.KernelEvaluatorActivities{
-		DefaultEvaluatorDir: evalDir,
-		DefaultPythonBin:    pythonBin,
-		RemoteHost:          kernelRemote,
-		Logger:              logger,
-	})
-	w.RegisterActivity(&activities.MutateActivities{
-		OpenCodeBin:  opencodeBin,
-		DefaultModel: mutateModel,
-		Logger:       logger,
-	})
-
 	octenURL := envOr("OCTEN_URL", "")
 	octenModel := envOr("OCTEN_MODEL", "octen-embedding-0.6b")
 	octenClient := octen.NewClient(octenURL, octenModel, logger)
 	drURL := envOr("DEEPRESEARCH_URL", "")
-	w.RegisterActivity(&activities.MemoryActivities{
-		Store:     st,
-		Octen:     octenClient,
-		DRBaseURL: drURL,
-		Logger:    logger,
+
+	// Workflow + activity registration lives in evolve/workerentry so
+	// the umbrella's consolidated adamaton-worker can install the same
+	// set without duplicating the registration code.
+	workerentry.Register(w, workerentry.Deps{
+		Store:        st,
+		Octen:        octenClient,
+		Logger:       logger,
+		EvaluatorDir: evalDir,
+		PythonBin:    pythonBin,
+		KernelRemote: kernelRemote,
+		OpenCodeBin:  opencodeBin,
+		MutateModel:  mutateModel,
+		DRBaseURL:    drURL,
 	})
 
 	if sess, err := workerregistry.Register(ctx, st.Pool, workerregistry.RegisterOptions{
@@ -123,14 +112,14 @@ func main() {
 		kernelTarget = "ssh:" + kernelRemote
 	}
 	logger.WithFields(logrus.Fields{
-		"evaluator_dir":   evalDir,
-		"python_bin":      pythonBin,
-		"kernel_target":   kernelTarget,
-		"opencode_bin":    opencodeBin,
-		"mutate_model":    mutateModel,
-		"octen_url":       octenURL,
-		"octen_enabled":   octenClient.Enabled(),
-		"deepresearch":    drURL,
+		"evaluator_dir": evalDir,
+		"python_bin":    pythonBin,
+		"kernel_target": kernelTarget,
+		"opencode_bin":  opencodeBin,
+		"mutate_model":  mutateModel,
+		"octen_url":     octenURL,
+		"octen_enabled": octenClient.Enabled(),
+		"deepresearch":  drURL,
 	}).Info("evo-worker ready")
 	if err := w.Run(worker.InterruptCh()); err != nil {
 		log.Fatalf("worker.Run: %v", err)
