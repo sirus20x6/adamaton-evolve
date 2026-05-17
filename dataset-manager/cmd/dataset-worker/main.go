@@ -96,20 +96,45 @@ func main() {
 	hfToken := envOr("HF_TOKEN", envOr("HUGGING_FACE_HUB_TOKEN", envOr("HUGGINGFACE_TOKEN", "")))
 	hfEndpoint := envOr("HF_ENDPOINT", "")
 
+	// Kaggle credentials are mandatory for the Kaggle importer — the
+	// API rejects unauthenticated requests. Skip registration when
+	// unset so the worker doesn't fail closed on a service it would
+	// never reach.
+	kaggleUser := envOr("KAGGLE_USERNAME", "")
+	kaggleKey := envOr("KAGGLE_KEY", "")
+	kaggleEndpoint := envOr("KAGGLE_ENDPOINT", "")
+
+	importers := map[string]importer.Importer{
+		"local": importer.NewLocal(),
+		"huggingface": importer.NewHF(importer.HFConfig{
+			Endpoint: hfEndpoint,
+			Token:    hfToken,
+		}),
+	}
+	kaggleEnabled := false
+	if kaggleUser != "" && kaggleKey != "" {
+		kImp, kerr := importer.NewKaggle(importer.KaggleConfig{
+			Endpoint: kaggleEndpoint,
+			Username: kaggleUser,
+			Key:      kaggleKey,
+		})
+		if kerr != nil {
+			logger.WithError(kerr).Warn("kaggle importer disabled: NewKaggle failed")
+		} else {
+			importers["kaggle"] = kImp
+			kaggleEnabled = true
+		}
+	}
+
 	a := activities.New(activities.Deps{
-		Store:  st,
-		Blob:   bb,
-		Logger: logger,
-		Importers: map[string]importer.Importer{
-			"local": importer.NewLocal(),
-			"huggingface": importer.NewHF(importer.HFConfig{
-				Endpoint: hfEndpoint,
-				Token:    hfToken,
-			}),
-		},
+		Store:     st,
+		Blob:      bb,
+		Logger:    logger,
+		Importers: importers,
 	})
 
 	w.RegisterWorkflow(workflows.ImportDatasetWorkflow)
+	w.RegisterWorkflow(workflows.TransformDatasetWorkflow)
 	w.RegisterActivity(a)
 
 	if sess, err := workerregistry.Register(ctx, st.Pool, workerregistry.RegisterOptions{
@@ -123,8 +148,9 @@ func main() {
 	}
 
 	logger.WithFields(logrus.Fields{
-		"hf_token":    hfToken != "",
-		"hf_endpoint": hfEndpoint,
+		"hf_token":       hfToken != "",
+		"hf_endpoint":    hfEndpoint,
+		"kaggle_enabled": kaggleEnabled,
 	}).Info("dataset-worker ready")
 	if err := w.Run(worker.InterruptCh()); err != nil {
 		log.Fatalf("worker.Run: %v", err)
