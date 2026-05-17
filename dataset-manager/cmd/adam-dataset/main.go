@@ -42,7 +42,7 @@ func main() {
 	root.PersistentFlags().String("namespace", envOr("TEMPORAL_NAMESPACE", defaultNamespace), "Temporal namespace")
 	root.PersistentFlags().String("task-queue", envOr("DATASET_TASK_QUEUE", defaultTaskQueue), "Temporal task queue")
 
-	root.AddCommand(registerCmd(), listCmd(), showCmd(), importCmd(), transformCmd())
+	root.AddCommand(registerCmd(), listCmd(), showCmd(), importCmd(), transformCmd(), splitsCmd(), qualityCmd())
 
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -507,6 +507,249 @@ version's UUID, so the lineage is traceable.`,
 	cmd.Flags().StringVar(&to, "to", "", "Target format (parquet | jsonl)")
 	cmd.Flags().StringVar(&notes, "notes", "", "Free-form notes saved on the dataset_versions row")
 	return cmd
+}
+
+func splitsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "splits",
+		Short: "Build deterministic train/val/test splits over a dataset version.",
+	}
+	cmd.AddCommand(splitsMakeCmd(), splitsKFoldCmd())
+	return cmd
+}
+
+func splitsMakeCmd() *cobra.Command {
+	var ratiosCSV, namesCSV, salt, name string
+	cmd := &cobra.Command{
+		Use:   "make <version-uuid>",
+		Short: "Assign rows to named buckets (e.g. train/val/test) by deterministic SHA bucketing.",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			verID, err := uuid.Parse(args[0])
+			if err != nil {
+				return fmt.Errorf("version uuid: %w", err)
+			}
+			ratios, err := parseRatiosCSV(ratiosCSV)
+			if err != nil {
+				return err
+			}
+			names := strings.Split(namesCSV, ",")
+			if len(ratios) != len(names) {
+				return fmt.Errorf("--ratios and --names must have the same number of comma-separated values (%d vs %d)",
+					len(ratios), len(names))
+			}
+			if salt == "" {
+				return fmt.Errorf("--salt is required (e.g. seed-1)")
+			}
+			if name == "" {
+				name = fmt.Sprintf("ratio-%s", strings.Join(strings.Fields(ratiosCSV), ""))
+			}
+
+			ctx, cancel := withCancel(cmd.Context())
+			defer cancel()
+			tc, err := openTemporal(cmd)
+			if err != nil {
+				return err
+			}
+			defer tc.Close()
+			taskQueue, _ := cmd.Flags().GetString("task-queue")
+			wfID := fmt.Sprintf("splits-make-%s-%d", verID, time.Now().Unix())
+			run, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+				ID:        wfID,
+				TaskQueue: taskQueue,
+			}, workflows.MakeSplitsWorkflow, workflows.MakeSplitsInput{
+				VersionID:  verID,
+				Name:       name,
+				Salt:       salt,
+				Ratios:     ratios,
+				SplitNames: names,
+			})
+			if err != nil {
+				return fmt.Errorf("start workflow: %w", err)
+			}
+			fmt.Printf("workflow_id: %s\nrun_id:      %s\n", run.GetID(), run.GetRunID())
+			var out workflows.MakeSplitsOutput
+			if err := run.Get(ctx, &out); err != nil {
+				return fmt.Errorf("workflow failed: %w", err)
+			}
+			pretty, _ := json.MarshalIndent(out, "", "  ")
+			fmt.Printf("splits created:\n%s\n", pretty)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&ratiosCSV, "ratios", "0.8,0.1,0.1", "Comma-separated bucket ratios (must sum to 1)")
+	cmd.Flags().StringVar(&namesCSV, "names", "train,val,test", "Comma-separated bucket names (same arity as --ratios)")
+	cmd.Flags().StringVar(&salt, "salt", "", "Deterministic hash salt — use a stable seed string like seed-1")
+	cmd.Flags().StringVar(&name, "name", "", "Split-set name (defaults to ratio-... for ad-hoc use)")
+	return cmd
+}
+
+func splitsKFoldCmd() *cobra.Command {
+	var k int
+	var salt, prefix string
+	cmd := &cobra.Command{
+		Use:   "kfold <version-uuid>",
+		Short: "Create k binary fold split-sets (val sets disjoint and covering the version).",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			verID, err := uuid.Parse(args[0])
+			if err != nil {
+				return fmt.Errorf("version uuid: %w", err)
+			}
+			if k < 2 {
+				return fmt.Errorf("--k must be >= 2")
+			}
+			if salt == "" {
+				return fmt.Errorf("--salt is required")
+			}
+			if prefix == "" {
+				prefix = "fold"
+			}
+
+			ctx, cancel := withCancel(cmd.Context())
+			defer cancel()
+			tc, err := openTemporal(cmd)
+			if err != nil {
+				return err
+			}
+			defer tc.Close()
+			taskQueue, _ := cmd.Flags().GetString("task-queue")
+			wfID := fmt.Sprintf("splits-kfold-%s-%d", verID, time.Now().Unix())
+			run, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+				ID:        wfID,
+				TaskQueue: taskQueue,
+			}, workflows.MakeKFoldSplitsWorkflow, workflows.MakeKFoldSplitsInput{
+				VersionID:  verID,
+				K:          k,
+				Salt:       salt,
+				NamePrefix: prefix,
+			})
+			if err != nil {
+				return fmt.Errorf("start workflow: %w", err)
+			}
+			fmt.Printf("workflow_id: %s\nrun_id:      %s\n", run.GetID(), run.GetRunID())
+			var out workflows.MakeKFoldSplitsOutput
+			if err := run.Get(ctx, &out); err != nil {
+				return fmt.Errorf("workflow failed: %w", err)
+			}
+			pretty, _ := json.MarshalIndent(out, "", "  ")
+			fmt.Printf("kfold splits created:\n%s\n", pretty)
+			return nil
+		},
+	}
+	cmd.Flags().IntVar(&k, "k", 5, "Number of folds (>= 2)")
+	cmd.Flags().StringVar(&salt, "salt", "", "Deterministic hash salt")
+	cmd.Flags().StringVar(&prefix, "name-prefix", "fold", "Split-set name prefix; folds named '<prefix>-0', '<prefix>-1', ...")
+	return cmd
+}
+
+func qualityCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "quality",
+		Short: "Record + query dataset quality signals from training runs.",
+	}
+	cmd.AddCommand(qualityObserveCmd())
+	return cmd
+}
+
+func qualityObserveCmd() *cobra.Command {
+	var versionStr, distillStr string
+	var evalDelta float64
+	var evalDeltaSet, won bool
+	var rawJSON string
+
+	cmd := &cobra.Command{
+		Use:   "observe",
+		Short: "Record one quality observation against a dataset version.",
+		Long: `Insert a single row into evo_datasets.quality_observations
+linking a dataset_version to a distill_run. Use this from a trainer
+once eval finishes to feed quality back into the ranking query.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if versionStr == "" || distillStr == "" {
+				return fmt.Errorf("--version and --distill-run are both required")
+			}
+			verID, err := uuid.Parse(versionStr)
+			if err != nil {
+				return fmt.Errorf("--version uuid: %w", err)
+			}
+			runID, err := uuid.Parse(distillStr)
+			if err != nil {
+				return fmt.Errorf("--distill-run uuid: %w", err)
+			}
+			var rawMetrics map[string]any
+			if rawJSON != "" {
+				if err := json.Unmarshal([]byte(rawJSON), &rawMetrics); err != nil {
+					return fmt.Errorf("--raw-metrics: %w", err)
+				}
+			}
+			in := workflows.RecordQualityObservationInput{
+				DatasetVersionID: verID,
+				DistillRunID:     runID,
+				RawMetrics:       rawMetrics,
+			}
+			if evalDeltaSet {
+				ed := float32(evalDelta)
+				in.EvalDelta = &ed
+			}
+			// Won is recorded only when the user explicitly passed --won
+			// or --no-won; cobra's BoolVar default of false would
+			// otherwise look indistinguishable from "won=false reported".
+			if cmd.Flags().Changed("won") {
+				w := won
+				in.Won = &w
+			}
+
+			ctx, cancel := withCancel(cmd.Context())
+			defer cancel()
+			tc, err := openTemporal(cmd)
+			if err != nil {
+				return err
+			}
+			defer tc.Close()
+			taskQueue, _ := cmd.Flags().GetString("task-queue")
+			wfID := fmt.Sprintf("quality-observe-%s-%d", verID, time.Now().Unix())
+			run, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+				ID:        wfID,
+				TaskQueue: taskQueue,
+			}, workflows.RecordQualityObservationWorkflow, in)
+			if err != nil {
+				return fmt.Errorf("start workflow: %w", err)
+			}
+			var out workflows.RecordQualityObservationOutput
+			if err := run.Get(ctx, &out); err != nil {
+				return fmt.Errorf("workflow failed: %w", err)
+			}
+			pretty, _ := json.MarshalIndent(out, "", "  ")
+			fmt.Printf("observation recorded:\n%s\n", pretty)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&versionStr, "version", "", "Dataset version UUID (the version that was consumed by training)")
+	cmd.Flags().StringVar(&distillStr, "distill-run", "", "evo.distill_runs.id UUID for the run that consumed the dataset")
+	cmd.Flags().Float64VarP(&evalDelta, "eval-delta", "", 0, "Improvement delta from eval (set to record)")
+	cmd.Flags().BoolVar(&evalDeltaSet, "eval-delta-set", false, "Mark --eval-delta as set (use when explicitly recording 0)")
+	cmd.Flags().BoolVar(&won, "won", false, "true if the trained model was promoted; explicitly setting either way records the value")
+	cmd.Flags().StringVar(&rawJSON, "raw-metrics", "", "Optional JSON object of additional metrics, stored as JSONB")
+	return cmd
+}
+
+// parseRatiosCSV turns "0.8,0.1,0.1" into []float32{0.8, 0.1, 0.1}.
+func parseRatiosCSV(s string) ([]float32, error) {
+	parts := strings.Split(strings.TrimSpace(s), ",")
+	out := make([]float32, 0, len(parts))
+	for i, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		var f float64
+		if _, err := fmt.Sscanf(p, "%f", &f); err != nil {
+			return nil, fmt.Errorf("ratio[%d] %q: %w", i, p, err)
+		}
+		out = append(out, float32(f))
+	}
+	return out, nil
 }
 
 func openStore(ctx context.Context, cmd *cobra.Command, logger *logrus.Logger) (*store.Store, error) {

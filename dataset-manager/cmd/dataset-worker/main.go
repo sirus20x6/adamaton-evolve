@@ -135,6 +135,9 @@ func main() {
 
 	w.RegisterWorkflow(workflows.ImportDatasetWorkflow)
 	w.RegisterWorkflow(workflows.TransformDatasetWorkflow)
+	w.RegisterWorkflow(workflows.MakeSplitsWorkflow)
+	w.RegisterWorkflow(workflows.MakeKFoldSplitsWorkflow)
+	w.RegisterWorkflow(workflows.RecordQualityObservationWorkflow)
 	w.RegisterActivity(a)
 
 	if sess, err := workerregistry.Register(ctx, st.Pool, workerregistry.RegisterOptions{
