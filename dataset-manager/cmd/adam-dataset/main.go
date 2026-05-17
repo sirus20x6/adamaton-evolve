@@ -1,0 +1,352 @@
+// adam-dataset is the operator CLI for the dataset-manager subsystem.
+// Read-only and metadata commands hit Postgres directly; commands that
+// import / transform / split dispatch a Temporal workflow so the
+// dataset-worker holds the only DB+S3 credentials in production.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/sirupsen/logrus"
+	"github.com/spf13/cobra"
+	"go.temporal.io/sdk/client"
+
+	"github.com/sirus20x6/adamaton-evolve/dataset-manager/store"
+	"github.com/sirus20x6/adamaton-evolve/dataset-manager/workflows"
+)
+
+const (
+	defaultDSN       = "postgres://postgres@localhost:5432/postgres?sslmode=disable"
+	defaultTemporal  = "localhost:7233"
+	defaultTaskQueue = "dataset-mgr"
+	defaultNamespace = "default"
+)
+
+func main() {
+	root := &cobra.Command{
+		Use:   "adam-dataset",
+		Short: "Manage local datasets, import from external hubs, track quality.",
+	}
+	root.PersistentFlags().String("dsn", envOr("EVO_POSTGRES_DSN", envOr("POSTGRES_DSN", defaultDSN)), "Postgres DSN")
+	root.PersistentFlags().String("temporal", envOr("TEMPORAL_ADDRESS", defaultTemporal), "Temporal frontend address")
+	root.PersistentFlags().String("namespace", envOr("TEMPORAL_NAMESPACE", defaultNamespace), "Temporal namespace")
+	root.PersistentFlags().String("task-queue", envOr("DATASET_TASK_QUEUE", defaultTaskQueue), "Temporal task queue")
+
+	root.AddCommand(registerCmd(), listCmd(), showCmd(), importCmd())
+
+	if err := root.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func registerCmd() *cobra.Command {
+	var displayName, taskType string
+	var tags []string
+
+	cmd := &cobra.Command{
+		Use:   "register <slug>",
+		Short: "Create a new dataset (no version yet — use 'import local' to add data).",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			slug := args[0]
+			if displayName == "" {
+				displayName = slug
+			}
+			if taskType == "" {
+				return fmt.Errorf("--task-type is required (one of: dpo, sft, eval, kernel-bench, pretrain, other)")
+			}
+
+			ctx, cancel := withCancel(cmd.Context())
+			defer cancel()
+
+			st, err := openStore(ctx, cmd, logrus.New())
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+
+			return registerDataset(ctx, st, slug, displayName, taskType, tags)
+		},
+	}
+	cmd.Flags().StringVar(&displayName, "display-name", "", "Human-readable name (defaults to slug)")
+	cmd.Flags().StringVar(&taskType, "task-type", "", "One of: dpo, sft, eval, kernel-bench, pretrain, other")
+	cmd.Flags().StringSliceVar(&tags, "tag", nil, "Free-form tag; repeat to add multiple")
+	return cmd
+}
+
+func registerDataset(ctx context.Context, st *store.Store, slug, displayName, taskType string, tags []string) error {
+	tx, err := st.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `
+        INSERT INTO evo_datasets.datasets (id, display_name, task_type)
+        VALUES ($1, $2, $3)
+    `, slug, displayName, taskType); err != nil {
+		return fmt.Errorf("insert dataset: %w", err)
+	}
+	for _, t := range tags {
+		if t == "" {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `
+            INSERT INTO evo_datasets.dataset_tags (dataset_id, tag)
+            VALUES ($1, $2) ON CONFLICT DO NOTHING
+        `, slug, t); err != nil {
+			return fmt.Errorf("insert tag %q: %w", t, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	fmt.Printf("registered dataset %q (task_type=%s, %d tag(s))\n", slug, taskType, len(tags))
+	return nil
+}
+
+func listCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "list",
+		Short: "List all datasets with their latest version + status.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, cancel := withCancel(cmd.Context())
+			defer cancel()
+
+			st, err := openStore(ctx, cmd, logrus.New())
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+
+			rows, err := st.Pool.Query(ctx, `
+                SELECT d.id, d.display_name, d.task_type,
+                       COALESCE(MAX(v.version), 0) AS latest_version,
+                       COALESCE((SELECT status FROM evo_datasets.dataset_versions
+                                 WHERE dataset_id = d.id
+                                 ORDER BY version DESC LIMIT 1), '-') AS latest_status,
+                       COUNT(v.id) AS version_count
+                FROM evo_datasets.datasets d
+                LEFT JOIN evo_datasets.dataset_versions v ON v.dataset_id = d.id
+                WHERE d.archived_at IS NULL
+                GROUP BY d.id
+                ORDER BY d.id
+            `)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+
+			tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(tw, "SLUG\tNAME\tTASK\tLATEST\tSTATUS\tVERSIONS")
+			for rows.Next() {
+				var id, name, task, status string
+				var latest, count int
+				if err := rows.Scan(&id, &name, &task, &latest, &status, &count); err != nil {
+					return err
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%d\n", id, name, task, latest, status, count)
+			}
+			return tw.Flush()
+		},
+	}
+}
+
+func showCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "show <slug>",
+		Short: "Show one dataset's metadata, versions, tags, and recent files.",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, cancel := withCancel(cmd.Context())
+			defer cancel()
+
+			st, err := openStore(ctx, cmd, logrus.New())
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+
+			return showDataset(ctx, st, args[0])
+		},
+	}
+}
+
+func showDataset(ctx context.Context, st *store.Store, slug string) error {
+	var displayName, taskType string
+	if err := st.Pool.QueryRow(ctx, `
+        SELECT display_name, task_type FROM evo_datasets.datasets WHERE id = $1
+    `, slug).Scan(&displayName, &taskType); err != nil {
+		if err == pgx.ErrNoRows {
+			return fmt.Errorf("dataset %q not found", slug)
+		}
+		return err
+	}
+
+	fmt.Printf("dataset: %s\n  name:   %s\n  task:   %s\n", slug, displayName, taskType)
+
+	tagRows, err := st.Pool.Query(ctx, `SELECT tag FROM evo_datasets.dataset_tags WHERE dataset_id = $1 ORDER BY tag`, slug)
+	if err != nil {
+		return err
+	}
+	var tags []string
+	for tagRows.Next() {
+		var t string
+		_ = tagRows.Scan(&t)
+		tags = append(tags, t)
+	}
+	tagRows.Close()
+	if len(tags) > 0 {
+		fmt.Printf("  tags:   %s\n", strings.Join(tags, ", "))
+	}
+
+	verRows, err := st.Pool.Query(ctx, `
+        SELECT id, version, status, COALESCE(row_count, 0), COALESCE(byte_count, 0), format,
+               created_at, finalized_at
+        FROM evo_datasets.dataset_versions
+        WHERE dataset_id = $1
+        ORDER BY version DESC
+    `, slug)
+	if err != nil {
+		return err
+	}
+	defer verRows.Close()
+
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "\nVERSION\tSTATUS\tFORMAT\tROWS\tBYTES\tCREATED\tFINALIZED")
+	for verRows.Next() {
+		var (
+			id          uuid.UUID
+			version     int
+			status      string
+			rowCount    int64
+			byteCount   int64
+			format      string
+			createdAt   time.Time
+			finalizedAt *time.Time
+		)
+		if err := verRows.Scan(&id, &version, &status, &rowCount, &byteCount, &format, &createdAt, &finalizedAt); err != nil {
+			return err
+		}
+		_ = id
+		fin := "-"
+		if finalizedAt != nil {
+			fin = finalizedAt.Format(time.RFC3339)
+		}
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%d\t%d\t%s\t%s\n", version, status, format, rowCount, byteCount,
+			createdAt.Format(time.RFC3339), fin)
+	}
+	return tw.Flush()
+}
+
+func importCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "import",
+		Short: "Import a dataset version from an external source.",
+	}
+	cmd.AddCommand(importLocalCmd())
+	return cmd
+}
+
+func importLocalCmd() *cobra.Command {
+	var as, notes string
+	cmd := &cobra.Command{
+		Use:   "local <dir>",
+		Short: "Import a directory of files as a new version of dataset --as <slug>.",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := args[0]
+			if as == "" {
+				return fmt.Errorf("--as <slug> is required")
+			}
+
+			ctx, cancel := withCancel(cmd.Context())
+			defer cancel()
+
+			tc, err := openTemporal(cmd)
+			if err != nil {
+				return err
+			}
+			defer tc.Close()
+
+			taskQueue, _ := cmd.Flags().GetString("task-queue")
+			wfID := fmt.Sprintf("import-%s-%d", as, time.Now().Unix())
+			run, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+				ID:        wfID,
+				TaskQueue: taskQueue,
+			}, workflows.ImportDatasetWorkflow, workflows.ImportDatasetInput{
+				DatasetID:  as,
+				SourceKind: "local",
+				SourceRef:  dir,
+				Notes:      notes,
+			})
+			if err != nil {
+				return fmt.Errorf("start workflow: %w", err)
+			}
+			fmt.Printf("workflow_id: %s\nrun_id:      %s\n(waiting for completion — Ctrl-C to detach, workflow continues)\n",
+				run.GetID(), run.GetRunID())
+
+			var out workflows.ImportDatasetOutput
+			if err := run.Get(ctx, &out); err != nil {
+				return fmt.Errorf("workflow failed: %w", err)
+			}
+			pretty, _ := json.MarshalIndent(out, "", "  ")
+			fmt.Printf("import complete:\n%s\n", pretty)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&as, "as", "", "Dataset slug to attach this version to (must already exist)")
+	cmd.Flags().StringVar(&notes, "notes", "", "Free-form notes saved on the dataset_versions row")
+	return cmd
+}
+
+func openStore(ctx context.Context, cmd *cobra.Command, logger *logrus.Logger) (*store.Store, error) {
+	dsn, _ := cmd.Flags().GetString("dsn")
+	logger.SetLevel(logrus.WarnLevel) // CLI: keep migrate logs quiet
+	st, err := store.Open(ctx, dsn, logger)
+	if err != nil {
+		return nil, fmt.Errorf("open store: %w", err)
+	}
+	return st, nil
+}
+
+func openTemporal(cmd *cobra.Command) (client.Client, error) {
+	addr, _ := cmd.Flags().GetString("temporal")
+	namespace, _ := cmd.Flags().GetString("namespace")
+	c, err := client.Dial(client.Options{
+		HostPort:  addr,
+		Namespace: namespace,
+		Identity:  "adam-dataset-cli",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("dial temporal %s: %w", addr, err)
+	}
+	return c, nil
+}
+
+func withCancel(parent context.Context) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	return ctx, cancel
+}
+
+func envOr(key, fallback string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return fallback
+}
