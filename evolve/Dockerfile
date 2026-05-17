@@ -1,21 +1,32 @@
-# Container image for evo-worker. Same two-stage strategy as the
-# skills, reindex, and dispatch workers — cross-compile on the host,
-# bake a thin Alpine runtime. Needed because evo-worker historically
-# only ran via systemd/evo-worker@.service on bare metal; the Pi's
-# stack is docker-compose so we containerize alongside the others.
+# evo-worker multi-stage Dockerfile.
 #
 # evo-worker subprocesses Python (the kernel evaluator wrapper) when
-# EVO_SKIP_EVAL is false, but the Pi-side container should always run
-# in skip_eval=true mode — GPU evals belong on the workstation. We
-# only ship python3 in the runtime image as a defensive measure so
-# evo-worker can boot even if a stray run leaks a real-eval iteration.
+# EVO_SKIP_EVAL is false; the Pi-side container always runs with
+# skip_eval=true since GPU evals belong on the workstation. We still
+# ship python3 in the runtime image as a defensive measure so the
+# worker can boot even if a stray run leaks a real-eval iteration.
 #
-# Build with `make pi-evo-worker` then:
-#   docker buildx build --platform linux/arm64 \
-#     -t evo-evo-worker:dev --output type=docker \
-#     -f evolve/Dockerfile bin/
+# Build context MUST be the umbrella root (bin/adam ship sets it to "."),
+# because evolve/go.mod uses replace directives like ../../core that
+# point at sibling sub-repos. --platform=$BUILDPLATFORM pins this stage
+# to the workstation's native arch (amd64); GOARCH=$TARGETARCH cross-
+# compiles to whatever the runtime image will be.
+FROM --platform=$BUILDPLATFORM golang:1.25-trixie AS build
+ARG TARGETARCH
+WORKDIR /src
+COPY go.work go.work.sum* ./
+COPY core ./core
+COPY knowledge ./knowledge
+COPY deepresearch ./deepresearch
+COPY delegator ./delegator
+COPY evolve ./evolve
+COPY platform ./platform
+
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags='-s -w' \
+    -o /out/evo-worker ./evolve/evolve/cmd/evo-worker
 
 FROM alpine:3.21
 RUN apk --no-cache add ca-certificates tzdata python3
-COPY evo-worker.arm64 /usr/local/bin/evo-worker
+COPY --from=build /out/evo-worker /usr/local/bin/evo-worker
 ENTRYPOINT ["/usr/local/bin/evo-worker"]
