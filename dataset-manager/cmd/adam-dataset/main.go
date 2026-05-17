@@ -42,7 +42,7 @@ func main() {
 	root.PersistentFlags().String("namespace", envOr("TEMPORAL_NAMESPACE", defaultNamespace), "Temporal namespace")
 	root.PersistentFlags().String("task-queue", envOr("DATASET_TASK_QUEUE", defaultTaskQueue), "Temporal task queue")
 
-	root.AddCommand(registerCmd(), listCmd(), showCmd(), importCmd())
+	root.AddCommand(registerCmd(), listCmd(), showCmd(), importCmd(), transformCmd())
 
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -256,7 +256,7 @@ func importCmd() *cobra.Command {
 		Use:   "import",
 		Short: "Import a dataset version from an external source.",
 	}
-	cmd.AddCommand(importLocalCmd(), importHFCmd())
+	cmd.AddCommand(importLocalCmd(), importHFCmd(), importKaggleCmd())
 	return cmd
 }
 
@@ -368,6 +368,143 @@ not from the CLI flags, since the worker owns the credentials.`,
 		},
 	}
 	cmd.Flags().StringVar(&as, "as", "", "Dataset slug to attach this version to (must already exist)")
+	cmd.Flags().StringVar(&notes, "notes", "", "Free-form notes saved on the dataset_versions row")
+	return cmd
+}
+
+func importKaggleCmd() *cobra.Command {
+	var as, notes string
+	cmd := &cobra.Command{
+		Use:   "kaggle <owner>/<slug>",
+		Short: "Import a Kaggle dataset as a new version of dataset --as <slug>.",
+		Long: `Resolve a Kaggle dataset (e.g. zynicide/wine-reviews,
+optionally suffixed with ?version=N to pin a specific dataset version)
+and import it as a new version of the local dataset identified by
+--as <slug>.
+
+Authentication uses the worker's KAGGLE_USERNAME + KAGGLE_KEY env
+vars; the CLI does not need them since the worker owns the request.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ref := args[0]
+			if as == "" {
+				return fmt.Errorf("--as <slug> is required")
+			}
+
+			ctx, cancel := withCancel(cmd.Context())
+			defer cancel()
+
+			tc, err := openTemporal(cmd)
+			if err != nil {
+				return err
+			}
+			defer tc.Close()
+
+			taskQueue, _ := cmd.Flags().GetString("task-queue")
+			wfID := fmt.Sprintf("import-kaggle-%s-%d", as, time.Now().Unix())
+			run, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+				ID:        wfID,
+				TaskQueue: taskQueue,
+			}, workflows.ImportDatasetWorkflow, workflows.ImportDatasetInput{
+				DatasetID:  as,
+				SourceKind: "kaggle",
+				SourceRef:  ref,
+				Notes:      notes,
+			})
+			if err != nil {
+				return fmt.Errorf("start workflow: %w", err)
+			}
+			fmt.Printf("workflow_id: %s\nrun_id:      %s\n(waiting for completion — Ctrl-C to detach, workflow continues)\n",
+				run.GetID(), run.GetRunID())
+
+			var out workflows.ImportDatasetOutput
+			if err := run.Get(ctx, &out); err != nil {
+				return fmt.Errorf("workflow failed: %w", err)
+			}
+			pretty, _ := json.MarshalIndent(out, "", "  ")
+			fmt.Printf("import complete:\n%s\n", pretty)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&as, "as", "", "Dataset slug to attach this version to (must already exist)")
+	cmd.Flags().StringVar(&notes, "notes", "", "Free-form notes saved on the dataset_versions row")
+	return cmd
+}
+
+func transformCmd() *cobra.Command {
+	var to, notes string
+	cmd := &cobra.Command{
+		Use:   "transform <source-version-uuid>",
+		Short: "Convert a dataset version to another format, producing a new version.",
+		Long: `Read every file of the given source version, convert it to
+--to <format>, and write the result as a new version of the same
+dataset. Supported pairs (Phase 1): jsonl <-> parquet.
+
+The source version is left untouched. The new version's dataset_sources
+row records kind=derived with commit_hash pointing at the source
+version's UUID, so the lineage is traceable.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			srcVer, err := uuid.Parse(args[0])
+			if err != nil {
+				return fmt.Errorf("source version: %w", err)
+			}
+			if to == "" {
+				return fmt.Errorf("--to <format> is required (e.g. parquet, jsonl)")
+			}
+
+			ctx, cancel := withCancel(cmd.Context())
+			defer cancel()
+
+			// Resolve dataset_id from the source version so the workflow
+			// knows where to anchor the new version. CLI does a direct
+			// read; the workflow itself is purely Temporal-driven.
+			st, err := openStore(ctx, cmd, logrus.New())
+			if err != nil {
+				return err
+			}
+			var datasetID string
+			err = st.Pool.QueryRow(ctx, `
+                SELECT dataset_id FROM evo_datasets.dataset_versions WHERE id = $1
+            `, srcVer).Scan(&datasetID)
+			st.Close()
+			if err != nil {
+				return fmt.Errorf("lookup source version: %w", err)
+			}
+
+			tc, err := openTemporal(cmd)
+			if err != nil {
+				return err
+			}
+			defer tc.Close()
+
+			taskQueue, _ := cmd.Flags().GetString("task-queue")
+			wfID := fmt.Sprintf("transform-%s-%d", datasetID, time.Now().Unix())
+			run, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+				ID:        wfID,
+				TaskQueue: taskQueue,
+			}, workflows.TransformDatasetWorkflow, workflows.TransformDatasetInput{
+				DatasetID:       datasetID,
+				SourceVersionID: srcVer,
+				TargetFormat:    to,
+				Notes:           notes,
+			})
+			if err != nil {
+				return fmt.Errorf("start workflow: %w", err)
+			}
+			fmt.Printf("workflow_id: %s\nrun_id:      %s\n(waiting for completion — Ctrl-C to detach, workflow continues)\n",
+				run.GetID(), run.GetRunID())
+
+			var out workflows.TransformDatasetOutput
+			if err := run.Get(ctx, &out); err != nil {
+				return fmt.Errorf("workflow failed: %w", err)
+			}
+			pretty, _ := json.MarshalIndent(out, "", "  ")
+			fmt.Printf("transform complete:\n%s\n", pretty)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&to, "to", "", "Target format (parquet | jsonl)")
 	cmd.Flags().StringVar(&notes, "notes", "", "Free-form notes saved on the dataset_versions row")
 	return cmd
 }
