@@ -2,8 +2,11 @@ package activities_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -316,6 +319,86 @@ func TestFailVersionMarksRow(t *testing.T) {
 	}
 }
 
+// TestImportHuggingFaceMockedHub wires a real HFImporter against an
+// httptest server that mimics the Hub, then runs BeginVersion +
+// ImportFiles + FinalizeVersion through the activity layer. The point
+// is to prove the HF importer end-to-end produces dataset_files rows +
+// S3 objects with the right provenance, without depending on
+// huggingface.co network availability.
+func TestImportHuggingFaceMockedHub(t *testing.T) {
+	a, _ := newEnv(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	files := map[string]string{
+		"train.jsonl":    `{"q":"a","a":"x"}` + "\n" + `{"q":"b","a":"y"}` + "\n",
+		"data/eval.json": `{"single":"doc"}`,
+		"README.md":      "should be skipped",
+	}
+	hubURL := mockHFHub(t, "shashashasha", files)
+
+	// Replace the "huggingface" importer slot with one pointed at our
+	// fake. The activities receiver's Importers map is exported so
+	// tests can rewire individual sources without rebuilding the Deps.
+	a.Importers["huggingface"] = importer.NewHF(importer.HFConfig{Endpoint: hubURL})
+
+	begin, err := a.BeginVersion(ctx, activities.BeginVersionInput{DatasetID: "smoke"})
+	if err != nil {
+		t.Fatalf("BeginVersion: %v", err)
+	}
+	imported, err := a.ImportFiles(ctx, activities.ImportFilesInput{
+		DatasetID:  "smoke",
+		VersionID:  begin.VersionID,
+		Version:    begin.Version,
+		SourceKind: "huggingface",
+		SourceRef:  "owner/data@v1",
+	})
+	if err != nil {
+		t.Fatalf("ImportFiles: %v", err)
+	}
+	// README.md is filtered by the HF importer; that leaves 2 files.
+	if imported.FileCount != 2 {
+		t.Errorf("FileCount = %d, want 2 (README.md must be filtered)", imported.FileCount)
+	}
+	// 2 jsonl rows + 1 json single-doc = 3.
+	if imported.RowCount != 3 {
+		t.Errorf("RowCount = %d, want 3 (2 jsonl + 1 json)", imported.RowCount)
+	}
+	// Mixed jsonl + json -> "mixed" at the version level.
+	if imported.Format != "mixed" {
+		t.Errorf("Format = %q, want mixed", imported.Format)
+	}
+
+	if err := a.FinalizeVersion(ctx, activities.FinalizeVersionInput{
+		VersionID: begin.VersionID,
+		RowCount:  imported.RowCount,
+		ByteCount: imported.ByteCount,
+		Format:    imported.Format,
+	}); err != nil {
+		t.Fatalf("FinalizeVersion: %v", err)
+	}
+
+	// Provenance written to dataset_sources.
+	var kind, ref, commit, license string
+	if err := a.Store.Pool.QueryRow(ctx, `
+        SELECT kind, ref, commit_hash, license FROM evo_datasets.dataset_sources WHERE version_id = $1
+    `, begin.VersionID).Scan(&kind, &ref, &commit, &license); err != nil {
+		t.Fatalf("read source: %v", err)
+	}
+	if kind != "huggingface" {
+		t.Errorf("kind = %q, want huggingface", kind)
+	}
+	if commit != "shashashasha" {
+		t.Errorf("commit_hash = %q, want shashashasha", commit)
+	}
+	if license != "apache-2.0" {
+		t.Errorf("license = %q, want apache-2.0", license)
+	}
+	if !strings.Contains(ref, "@v1") {
+		t.Errorf("ref = %q, want to contain @v1", ref)
+	}
+}
+
 // TestImportFailsForMissingImporter exercises the unhappy path where
 // SourceKind has no registered importer — the activity must surface a
 // clear error rather than panic on a nil map entry.
@@ -347,4 +430,52 @@ func writeFile(t *testing.T, path, body string) {
 	}
 }
 
+// mockHFHub spins a minimal httptest server matching the slice of the
+// HuggingFace Hub API the importer touches. Used by the HF activity
+// e2e test in this package; the importer package has a richer fake of
+// its own for unit testing the HFImporter in isolation.
+func mockHFHub(t *testing.T, sha string, files map[string]string) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/datasets/"):
+			siblings := make([]map[string]string, 0, len(files))
+			for name := range files {
+				siblings = append(siblings, map[string]string{"rfilename": name})
+			}
+			resp := map[string]any{
+				"sha":      sha,
+				"siblings": siblings,
+				"cardData": map[string]string{"license": "apache-2.0"},
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(resp)
+		case strings.HasPrefix(r.URL.Path, "/datasets/"):
+			// /datasets/{owner}/{name}/resolve/{sha}/{path}
+			rest := strings.TrimPrefix(r.URL.Path, "/datasets/")
+			parts := strings.SplitN(rest, "/", 4)
+			if len(parts) != 4 || parts[2] != "resolve" {
+				http.Error(w, "bad path: "+r.URL.Path, http.StatusBadRequest)
+				return
+			}
+			tail := strings.SplitN(parts[3], "/", 2)
+			if len(tail) != 2 {
+				http.Error(w, "bad path: "+r.URL.Path, http.StatusBadRequest)
+				return
+			}
+			body, ok := files[tail[1]]
+			if !ok {
+				http.Error(w, "no file: "+tail[1], http.StatusNotFound)
+				return
+			}
+			_, _ = io.WriteString(w, body)
+		default:
+			http.Error(w, "no handler", http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
 var _ = uuid.Nil // keep uuid import alive if linter would otherwise drop it
+var _ = sync.Mutex{}

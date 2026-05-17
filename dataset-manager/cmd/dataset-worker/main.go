@@ -90,12 +90,22 @@ func main() {
 
 	w := worker.New(c, taskQueue, worker.Options{Identity: "dataset-worker"})
 
+	// HuggingFace token is optional — public datasets work without one.
+	// Source order: HF_TOKEN, HUGGING_FACE_HUB_TOKEN (HF's own env var
+	// name), HUGGINGFACE_TOKEN. Empty token means anonymous.
+	hfToken := envOr("HF_TOKEN", envOr("HUGGING_FACE_HUB_TOKEN", envOr("HUGGINGFACE_TOKEN", "")))
+	hfEndpoint := envOr("HF_ENDPOINT", "")
+
 	a := activities.New(activities.Deps{
 		Store:  st,
 		Blob:   bb,
 		Logger: logger,
 		Importers: map[string]importer.Importer{
 			"local": importer.NewLocal(),
+			"huggingface": importer.NewHF(importer.HFConfig{
+				Endpoint: hfEndpoint,
+				Token:    hfToken,
+			}),
 		},
 	})
 
@@ -112,7 +122,10 @@ func main() {
 		defer sess.Close(context.Background())
 	}
 
-	logger.Info("dataset-worker ready")
+	logger.WithFields(logrus.Fields{
+		"hf_token":    hfToken != "",
+		"hf_endpoint": hfEndpoint,
+	}).Info("dataset-worker ready")
 	if err := w.Run(worker.InterruptCh()); err != nil {
 		log.Fatalf("worker.Run: %v", err)
 	}
