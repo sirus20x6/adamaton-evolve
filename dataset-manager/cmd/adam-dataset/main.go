@@ -256,7 +256,7 @@ func importCmd() *cobra.Command {
 		Use:   "import",
 		Short: "Import a dataset version from an external source.",
 	}
-	cmd.AddCommand(importLocalCmd())
+	cmd.AddCommand(importLocalCmd(), importHFCmd())
 	return cmd
 }
 
@@ -290,6 +290,66 @@ func importLocalCmd() *cobra.Command {
 				DatasetID:  as,
 				SourceKind: "local",
 				SourceRef:  dir,
+				Notes:      notes,
+			})
+			if err != nil {
+				return fmt.Errorf("start workflow: %w", err)
+			}
+			fmt.Printf("workflow_id: %s\nrun_id:      %s\n(waiting for completion — Ctrl-C to detach, workflow continues)\n",
+				run.GetID(), run.GetRunID())
+
+			var out workflows.ImportDatasetOutput
+			if err := run.Get(ctx, &out); err != nil {
+				return fmt.Errorf("workflow failed: %w", err)
+			}
+			pretty, _ := json.MarshalIndent(out, "", "  ")
+			fmt.Printf("import complete:\n%s\n", pretty)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&as, "as", "", "Dataset slug to attach this version to (must already exist)")
+	cmd.Flags().StringVar(&notes, "notes", "", "Free-form notes saved on the dataset_versions row")
+	return cmd
+}
+
+func importHFCmd() *cobra.Command {
+	var as, notes string
+	cmd := &cobra.Command{
+		Use:   "hf <owner/name[@revision]>",
+		Short: "Import a HuggingFace Hub dataset as a new version of dataset --as <slug>.",
+		Long: `Resolve a HuggingFace Hub dataset (e.g. tatsu-lab/alpaca,
+optionally with @branch/@sha) and import it as a new version of the
+local dataset identified by --as <slug>. The dataset slug must already
+exist; create it with 'adam-dataset register' first.
+
+Authentication for private/gated datasets is read from the worker's
+environment (HF_TOKEN / HUGGING_FACE_HUB_TOKEN / HUGGINGFACE_TOKEN) —
+not from the CLI flags, since the worker owns the credentials.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ref := args[0]
+			if as == "" {
+				return fmt.Errorf("--as <slug> is required")
+			}
+
+			ctx, cancel := withCancel(cmd.Context())
+			defer cancel()
+
+			tc, err := openTemporal(cmd)
+			if err != nil {
+				return err
+			}
+			defer tc.Close()
+
+			taskQueue, _ := cmd.Flags().GetString("task-queue")
+			wfID := fmt.Sprintf("import-hf-%s-%d", as, time.Now().Unix())
+			run, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+				ID:        wfID,
+				TaskQueue: taskQueue,
+			}, workflows.ImportDatasetWorkflow, workflows.ImportDatasetInput{
+				DatasetID:  as,
+				SourceKind: "huggingface",
+				SourceRef:  ref,
 				Notes:      notes,
 			})
 			if err != nil {
