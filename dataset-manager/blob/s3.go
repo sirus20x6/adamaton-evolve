@@ -91,6 +91,15 @@ func NewS3(ctx context.Context, cfg S3Config) (*S3, error) {
 	client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
 		o.BaseEndpoint = aws.String(cfg.Endpoint)
 		o.UsePathStyle = true
+		// SDK v2 added always-on input checksums (CRC32) that require
+		// the request body be seekable when the endpoint is HTTP (no
+		// trailing-checksum chunking). Our import path streams a
+		// TeeReader from disk through a sha256 + row counter — that
+		// reader is not seekable. WhenRequired matches the pre-update
+		// behavior: only send a checksum when an operation requires
+		// one (e.g. DeleteObjects). Production deployments still get
+		// integrity at the storage layer (S3/MinIO compute ETag).
+		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 	})
 
 	uploader := manager.NewUploader(client, func(u *manager.Uploader) {
@@ -128,27 +137,16 @@ func (s *S3) EnsureBucket(ctx context.Context) error {
 	return nil
 }
 
-// Put uploads r under key. Switches to multipart automatically when
-// size is unknown (negative) or exceeds MultipartThreshold.
+// Put uploads r under key. Delegates to PutMultipart unconditionally:
+// the manager.Uploader handles both small and large payloads, and
+// crucially does not require a seekable body — our import path streams
+// from a non-seekable io.TeeReader. The MultipartThreshold field is
+// retained for downstream callers that want to tune part size, but
+// the small/large branch was a needless code path that broke on
+// non-seekable inputs because the underlying PutObject path signs the
+// payload by re-reading.
 func (s *S3) Put(ctx context.Context, key string, r io.Reader, size int64) (ObjectRef, error) {
-	if size < 0 || size > s.cfg.MultipartThreshold {
-		return s.PutMultipart(ctx, key, r)
-	}
-	out, err := s.client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket:        aws.String(s.cfg.Bucket),
-		Key:           aws.String(key),
-		Body:          r,
-		ContentLength: aws.Int64(size),
-	})
-	if err != nil {
-		return ObjectRef{}, fmt.Errorf("blob.Put: %q: %w", key, err)
-	}
-	return ObjectRef{
-		Bucket: s.cfg.Bucket,
-		Key:    key,
-		Size:   size,
-		ETag:   aws.ToString(out.ETag),
-	}, nil
+	return s.PutMultipart(ctx, key, r)
 }
 
 // PutMultipart forces multipart upload via the manager.Uploader, which
