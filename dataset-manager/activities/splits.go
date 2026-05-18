@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
@@ -35,6 +36,8 @@ func (a *Activities) MakeSplits(ctx context.Context, in MakeSplitsInput) (*MakeS
 	if in.VersionID == uuid.Nil {
 		return nil, errors.New("MakeSplits: VersionID is required")
 	}
+	stopHB := withHeartbeats(ctx, 30*time.Second)
+	defer stopHB()
 	a.Logger.WithFields(logrus.Fields{
 		"version_id": in.VersionID,
 		"name":       in.Name,
@@ -67,6 +70,8 @@ func (a *Activities) MakeKFoldSplits(ctx context.Context, in MakeKFoldSplitsInpu
 	if in.VersionID == uuid.Nil {
 		return nil, errors.New("MakeKFoldSplits: VersionID is required")
 	}
+	stopHB := withHeartbeats(ctx, 30*time.Second)
+	defer stopHB()
 	a.Logger.WithFields(logrus.Fields{
 		"version_id":  in.VersionID,
 		"k":           in.K,
