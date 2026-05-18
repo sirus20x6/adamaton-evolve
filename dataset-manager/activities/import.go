@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -66,6 +67,14 @@ func (a *Activities) ImportFiles(ctx context.Context, in ImportFilesInput) (*Imp
 	if !ok || imp == nil {
 		return nil, fmt.Errorf("ImportFiles: no importer registered for kind %q", in.SourceKind)
 	}
+
+	// Heartbeat every 30s for the lifetime of the activity. The HF
+	// importer pre-downloads the whole dataset to a temp dir before the
+	// upload loop runs, and that fetch can easily exceed the workflow's
+	// 2-minute HeartbeatTimeout for non-trivial datasets (TinyStories is
+	// ~2 GB on a Pi5's network).
+	stopHB := withHeartbeats(ctx, 30*time.Second)
+	defer stopHB()
 
 	a.Logger.WithFields(logrus.Fields{
 		"dataset_id":  in.DatasetID,

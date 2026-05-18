@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
@@ -60,6 +61,13 @@ func (a *Activities) ConvertFiles(ctx context.Context, in ConvertFilesInput) (*C
 		in.TargetVersion <= 0 || in.TargetFormat == "" {
 		return nil, errors.New("ConvertFiles: DatasetID + Source/TargetVersionID + TargetVersion + TargetFormat are required")
 	}
+
+	// Heartbeat for the lifetime of the activity — see ImportFiles for
+	// rationale. Parquet ⇄ jsonl conversions can chew through minutes
+	// on a Pi without producing visible progress, which would otherwise
+	// trip the workflow's 2-minute HeartbeatTimeout.
+	stopHB := withHeartbeats(ctx, 30*time.Second)
+	defer stopHB()
 
 	srcFiles, srcFormat, err := a.loadSourceFiles(ctx, in.SourceVersionID)
 	if err != nil {
