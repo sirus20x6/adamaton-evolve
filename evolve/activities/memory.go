@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/pgvector/pgvector-go"
 	"github.com/sirupsen/logrus"
+	"go.temporal.io/sdk/activity"
 
 	"github.com/sirus20x6/adamaton-core/octen"
 	"github.com/sirus20x6/adamaton-evolve/evolve/store"
@@ -23,10 +24,10 @@ import (
 // gets embedded; Tags / Domain narrow the SQL filter pre-similarity so
 // HNSW only ranks within the relevant subset.
 type MemoryQueryInput struct {
-	Query     string   `json:"query"`
-	Domain    string   `json:"domain,omitempty"`
-	Tags      []string `json:"tags,omitempty"`
-	TopK      int      `json:"top_k,omitempty"`
+	Query  string   `json:"query"`
+	Domain string   `json:"domain,omitempty"`
+	Tags   []string `json:"tags,omitempty"`
+	TopK   int      `json:"top_k,omitempty"`
 	// DeepResearchCollection (optional) — if set + DRClient configured
 	// at the worker, an HTTP call to deepresearcher's
 	// POST /library/api/<collection>/search is fanned out in parallel
@@ -39,10 +40,10 @@ type MemoryQueryInput struct {
 // caller whether the snippet came from evo.insights ("insight") or
 // deepresearcher ("corpus") so they can format / weight differently.
 type MemorySnippet struct {
-	Source  string  `json:"source"`
-	Title   string  `json:"title"`
-	Body    string  `json:"body"`
-	Score   float64 `json:"score"`
+	Source string  `json:"source"`
+	Title  string  `json:"title"`
+	Body   string  `json:"body"`
+	Score  float64 `json:"score"`
 }
 
 // MemoryQueryOutput. When Octen is unreachable the activity falls
@@ -50,9 +51,9 @@ type MemorySnippet struct {
 // domain/tags), and EmbedderUsed is set false so the workflow can
 // reason about confidence in its prompt context.
 type MemoryQueryOutput struct {
-	Snippets      []MemorySnippet `json:"snippets"`
-	EmbedderUsed  bool            `json:"embedder_used"`
-	CorporaUsed   bool            `json:"corpora_used"`
+	Snippets     []MemorySnippet `json:"snippets"`
+	EmbedderUsed bool            `json:"embedder_used"`
+	CorporaUsed  bool            `json:"corpora_used"`
 }
 
 // MemoryWriteInput. Threshold + ParentSpeedup are the gate the
@@ -71,6 +72,25 @@ type MemoryWriteInput struct {
 type MemoryWriteOutput struct {
 	InsightID    int64 `json:"insight_id"`
 	EmbedderUsed bool  `json:"embedder_used"`
+}
+
+// EmbedBacklogInput drives one backfill batch over insights left with
+// embedding=NULL — rows written through the dashboard API (which never
+// embeds) or written by WriteInsight while the embedder was down. Batch
+// caps how many NULL rows a single activity invocation processes.
+type EmbedBacklogInput struct {
+	Batch int `json:"batch,omitempty"`
+}
+
+// EmbedBacklogOutput. Embedded is how many rows this batch filled;
+// Remaining is the count of still-NULL rows after the batch (so the
+// workflow knows whether to loop). EmbedderUsed is false when the
+// embedder is disabled or unreachable — the signal to stop and wait
+// for the next scheduled tick rather than spin.
+type EmbedBacklogOutput struct {
+	Embedded     int  `json:"embedded"`
+	Remaining    int  `json:"remaining"`
+	EmbedderUsed bool `json:"embedder_used"`
 }
 
 // MemoryActivities wires together the three retrieval/write paths:
@@ -274,6 +294,124 @@ func (a *MemoryActivities) WriteInsight(ctx context.Context, in MemoryWriteInput
 		"domain":        in.Domain,
 	}).Info("insight persisted")
 	return &MemoryWriteOutput{InsightID: id, EmbedderUsed: embedderUsed}, nil
+}
+
+// EmbedBacklog fills embeddings for up to Batch insights left with
+// embedding=NULL, mirroring WriteInsight's embed convention (title +
+// "\n\n" + body) so backfilled vectors match freshly-written ones. It
+// is the scheduled counterpart to the inline embed in WriteInsight: a
+// Temporal schedule fires EmbedBacklogWorkflow periodically, which
+// calls this until the backlog drains.
+//
+// Degrades safely: when the embedder is disabled or unreachable it
+// returns EmbedderUsed=false (and the current NULL count as Remaining)
+// without touching any rows, so it's a no-op while vLLM is down for
+// training and self-drains once vLLM returns. An UPDATE is guarded by
+// "AND embedding IS NULL" so a row WriteInsight filled concurrently is
+// never overwritten.
+func (a *MemoryActivities) EmbedBacklog(ctx context.Context, in EmbedBacklogInput) (*EmbedBacklogOutput, error) {
+	log := a.Logger
+	if log == nil {
+		log = logrus.New()
+	}
+	batch := in.Batch
+	if batch <= 0 {
+		batch = 64
+	}
+
+	// Embedder unavailable → no-op, but still report the backlog size
+	// so the operator can see it on the dashboard / in workflow logs.
+	if a.Octen == nil || !a.Octen.Enabled() {
+		remaining, err := a.countNullEmbeddings(ctx)
+		if err != nil {
+			return nil, err
+		}
+		log.WithField("remaining", remaining).Info("EmbedBacklog: embedder disabled; skipping")
+		return &EmbedBacklogOutput{Embedded: 0, Remaining: remaining, EmbedderUsed: false}, nil
+	}
+
+	const sel = `
+		SELECT id, title, body
+		FROM evo.insights
+		WHERE embedding IS NULL
+		ORDER BY created_at
+		LIMIT $1
+	`
+	rows, err := a.Store.Pool.Query(ctx, sel, batch)
+	if err != nil {
+		return nil, fmt.Errorf("EmbedBacklog: select: %w", err)
+	}
+	type item struct {
+		id   int64
+		text string
+	}
+	var items []item
+	for rows.Next() {
+		var id int64
+		var title, body string
+		if err := rows.Scan(&id, &title, &body); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("EmbedBacklog: scan: %w", err)
+		}
+		text := body
+		if title != "" {
+			text = title + "\n\n" + body
+		}
+		items = append(items, item{id: id, text: text})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("EmbedBacklog: iterate: %w", err)
+	}
+
+	embedded := 0
+	for _, it := range items {
+		activity.RecordHeartbeat(ctx, it.id)
+		vecs, err := a.Octen.EmbedPassage(ctx, []string{it.text})
+		if err != nil {
+			// Embedder went unreachable mid-batch (e.g. vLLM down).
+			// Stop now and signal the workflow to wait for the next
+			// scheduled tick rather than spin against a dead endpoint.
+			log.WithError(err).WithField("embedded", embedded).
+				Warn("EmbedBacklog: embedder unreachable; stopping batch")
+			remaining, cerr := a.countNullEmbeddings(ctx)
+			if cerr != nil {
+				return nil, cerr
+			}
+			return &EmbedBacklogOutput{Embedded: embedded, Remaining: remaining, EmbedderUsed: false}, nil
+		}
+		if len(vecs) != 1 || vecs[0] == nil {
+			log.WithField("insight_id", it.id).Warn("EmbedBacklog: empty embedding; skipping row")
+			continue
+		}
+		vec := pgvector.NewVector(vecs[0])
+		const upd = `UPDATE evo.insights SET embedding = $1 WHERE id = $2 AND embedding IS NULL`
+		if _, err := a.Store.Pool.Exec(ctx, upd, vec, it.id); err != nil {
+			return nil, fmt.Errorf("EmbedBacklog: update id=%d: %w", it.id, err)
+		}
+		embedded++
+	}
+
+	remaining, err := a.countNullEmbeddings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	log.WithFields(logrus.Fields{
+		"embedded":  embedded,
+		"remaining": remaining,
+	}).Info("EmbedBacklog: batch complete")
+	return &EmbedBacklogOutput{Embedded: embedded, Remaining: remaining, EmbedderUsed: true}, nil
+}
+
+// countNullEmbeddings returns how many insights still lack an embedding.
+func (a *MemoryActivities) countNullEmbeddings(ctx context.Context) (int, error) {
+	var n int
+	err := a.Store.Pool.QueryRow(ctx,
+		`SELECT count(*) FROM evo.insights WHERE embedding IS NULL`).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("EmbedBacklog: count null embeddings: %w", err)
+	}
+	return n, nil
 }
 
 // queryDeepResearch posts to /library/api/<collection>/search and

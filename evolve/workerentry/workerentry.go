@@ -52,6 +52,7 @@ func Register(w worker.Worker, d Deps) {
 	w.RegisterWorkflow(workflows.SmokeWorkflow)
 	w.RegisterWorkflow(workflows.EvaluateWorkflow)
 	w.RegisterWorkflow(workflows.EvolutionWorkflow)
+	w.RegisterWorkflow(workflows.EmbedBacklogWorkflow)
 
 	w.RegisterActivity(&activities.SmokeActivities{Store: d.Store, Logger: d.Logger})
 	w.RegisterActivity(&activities.PersistActivities{Store: d.Store, Logger: d.Logger})

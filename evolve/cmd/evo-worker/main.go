@@ -107,6 +107,13 @@ func main() {
 		defer sess.Close(context.Background())
 	}
 
+	// Install the evolve subsystem's Temporal Schedules (currently the
+	// embedding backfill). Best-effort: a schedule failure shouldn't
+	// stop the worker from serving workflows.
+	if err := workerentry.EnsureSchedules(ctx, c, taskQueue, logger); err != nil {
+		logger.WithError(err).Warn("EnsureSchedules failed; worker continues without scheduled backfill")
+	}
+
 	kernelTarget := "local"
 	if kernelRemote != "" {
 		kernelTarget = "ssh:" + kernelRemote
