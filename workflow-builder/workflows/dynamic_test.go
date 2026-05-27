@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -12,6 +15,7 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
+	"gopkg.in/yaml.v3"
 
 	"github.com/sirus20x6/adamaton-evolve/workflow-builder/workflowstore"
 )
@@ -26,9 +30,9 @@ func TestUnquote(t *testing.T) {
 	}{
 		{`"PASS"`, "PASS"},
 		{`'fail'`, "fail"},
-		{`PASS`, "PASS"},          // no quotes -> unchanged
-		{`"`, `"`},                // single char -> unchanged
-		{`""`, ""},                // empty quoted
+		{`PASS`, "PASS"},                 // no quotes -> unchanged
+		{`"`, `"`},                       // single char -> unchanged
+		{`""`, ""},                       // empty quoted
 		{`"mismatched'`, `"mismatched'`}, // mismatched -> unchanged
 	}
 	for _, c := range cases {
@@ -158,6 +162,20 @@ func TestIsDynamicActivityAllowed(t *testing.T) {
 		{"GoErrorHandlingCheckActivity", true},
 		{"DockerfileCheckActivity", true},
 
+		// Code-quality analysis activities. These have no Go func in
+		// activityFuncMap; they are implemented as agent_prompt plugins
+		// under plugins/builtin/quality/ and dispatched via PluginActivity.
+		// Allowlisting them is correct precisely because they have a backing
+		// plugin implementation (see TestAllowlistedQualityActivitiesHavePlugins).
+		{"DeadCodeCheckActivity", true},
+		{"DuplicationCheckActivity", true},
+		{"NamingConventionCheckActivity", true},
+		{"ComplexityCheckActivity", true},
+		{"MagicNumberCheckActivity", true},
+		{"ErrorHandlingCheckActivity", true},
+		{"LoggingCheckActivity", true},
+		{"TODOCheckActivity", true},
+
 		// Renamed plugin nodes (Pass 9-10 + Stream F YAML renames). The
 		// new *Analysis names aren't in the static activity registry, so
 		// they reach IsDynamicActivityAllowed via the plugin-fallthrough
@@ -225,6 +243,64 @@ func TestAnalyzeDiffEnhancedAllowed(t *testing.T) {
 	// must be updated to include it.
 	if !IsDynamicActivityAllowed("AnalyzeDiffEnhancedActivity") {
 		t.Error("AnalyzeDiffEnhancedActivity should be allowed (plugin fallthrough)")
+	}
+}
+
+// TestAllowlistedQualityActivitiesHavePlugins enforces the invariant that an
+// activity advertised as runnable from a visual-builder workflow actually has
+// an implementation. The eight code-quality checks are not Go funcs (they are
+// absent from activityFuncMap); their implementation is an agent_prompt plugin
+// YAML under plugins/builtin/quality/. This test reads those YAMLs and asserts
+// that every allowlisted quality activity has a matching plugin "name:", so a
+// future edit cannot allowlist a quality check (or its registry entry) without
+// shipping the backing plugin — the failure the runtime would otherwise only
+// surface as an opaque "unknown executor" at dispatch time.
+func TestAllowlistedQualityActivitiesHavePlugins(t *testing.T) {
+	qualityActivities := []string{
+		"DeadCodeCheckActivity",
+		"DuplicationCheckActivity",
+		"NamingConventionCheckActivity",
+		"ComplexityCheckActivity",
+		"MagicNumberCheckActivity",
+		"ErrorHandlingCheckActivity",
+		"LoggingCheckActivity",
+		"TODOCheckActivity",
+	}
+
+	// Collect the plugin node names declared under plugins/builtin/quality/.
+	// The test runs from the package dir (workflows/), so the builtin plugin
+	// dir is two levels up.
+	dir := filepath.Join("..", "plugins", "builtin", "quality")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err, "reading builtin quality plugin dir")
+
+	pluginNames := map[string]bool{}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".yaml") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		require.NoError(t, err, "reading plugin %s", e.Name())
+		var doc struct {
+			Name string `yaml:"name"`
+		}
+		require.NoError(t, yaml.Unmarshal(raw, &doc), "parsing plugin %s", e.Name())
+		if doc.Name != "" {
+			pluginNames[doc.Name] = true
+		}
+	}
+
+	for _, name := range qualityActivities {
+		// It must be allowlisted as runnable...
+		if !IsDynamicActivityAllowed(name) {
+			t.Errorf("%s should be allowlisted (it is a read-only quality check)", name)
+		}
+		// ...and it must have a backing plugin implementation.
+		if !pluginNames[name] {
+			t.Errorf("%s is allowlisted but has no backing plugin YAML in %s "+
+				"(allowlisting an unimplemented activity makes it fail at "+
+				"dispatch with an opaque 'unknown executor' error)", name, dir)
+		}
 	}
 }
 
@@ -811,10 +887,10 @@ func TestDynamicWorkflow_DeterministicOutputOrder(t *testing.T) {
 // that has explicit incoming edges from EACH of a parallel's children
 // must run exactly once after all children complete. Specifically:
 //
-//	   P -> {A, B, C}      (P fans out inline)
-//	   A -> D
-//	   B -> D
-//	   C -> D
+//	P -> {A, B, C}      (P fans out inline)
+//	A -> D
+//	B -> D
+//	C -> D
 //
 // inDegree[D] = 3. Each (predecessor, successor) edge gets decremented
 // exactly once during propagation: once for each of A→D, B→D, C→D via
