@@ -79,6 +79,29 @@ func TestApprovalNodeRejected(t *testing.T) {
 	}
 }
 
+// TestApprovalNodeInValidGraphRejected ensures an approval node fails
+// validation even when it is embedded in an otherwise-valid graph (a real
+// activity feeding into an approval gate). Without this check the graph would
+// pass save-time validation and then die at runtime with "approval nodes are
+// not yet supported", so this regression-tests that the validator fails fast.
+func TestApprovalNodeInValidGraphRejected(t *testing.T) {
+	def := `{
+		"nodes":[
+			{"id":"a1","type":"activity","activityName":"SecurityCheckActivity","position":{"x":0,"y":0}},
+			{"id":"g1","type":"approval","position":{"x":100,"y":0}}
+		],
+		"edges":[{"source":"a1","target":"g1"}],
+		"parameters":[]
+	}`
+	err := ValidateDynamicWorkflowDefinition(def)
+	if err == nil {
+		t.Fatal("expected error for approval node embedded in valid graph")
+	}
+	if !strings.Contains(err.Error(), "approval nodes not yet supported") {
+		t.Fatalf("expected 'approval nodes not yet supported', got %v", err)
+	}
+}
+
 // TestConditionBranchesMustReferenceExistingNode verifies that condition
 // branches pointing to undefined nodes are rejected.
 func TestConditionBranchesMustReferenceExistingNode(t *testing.T) {
