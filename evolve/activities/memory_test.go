@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"go.temporal.io/sdk/testsuite"
@@ -11,6 +12,94 @@ import (
 	"github.com/sirus20x6/adamaton-core/octen"
 	"github.com/sirus20x6/adamaton-evolve/evolve/metrics"
 )
+
+// chunkRecordingEmbedder returns an octen.Client whose server records the
+// per-request input count for every EmbedPassage call, so a test can assert
+// that EmbedBacklog never sends more than embedChunkSize passages at once.
+// recorded points at the slice that accumulates the counts (in call order).
+func chunkRecordingEmbedder(t *testing.T, dim int, recorded *[]int) *octen.Client {
+	t.Helper()
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := requestInputCount(r)
+		mu.Lock()
+		*recorded = append(*recorded, n)
+		mu.Unlock()
+		if n == 0 {
+			n = 1
+		}
+		w.Header().Set("Content-Type", "application/json")
+		writeEmbedResp(w, dim, n)
+	}))
+	t.Cleanup(srv.Close)
+	return octen.NewClient(srv.URL, "test-embed", quietLogger())
+}
+
+func TestEmbedBacklog_ChunksOctenSendsToBound(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+
+	// Seed 65 NULL-embedding rows so the chunker must split into
+	// 32 + 32 + 1 (exercising both a full-chunk boundary and the
+	// short final chunk).
+	disabled := &MemoryActivities{Store: st, Octen: octen.NewClient("", "m", quietLogger()), Logger: quietLogger()}
+	const seed = 65
+	for i := 0; i < seed; i++ {
+		if _, err := disabled.WriteInsight(ctx, MemoryWriteInput{
+			Domain: "kernel", Title: "t", Body: "b",
+		}); err != nil {
+			t.Fatalf("seed %d: %v", i, err)
+		}
+	}
+
+	var sends []int
+	a := &MemoryActivities{Store: st, Octen: chunkRecordingEmbedder(t, 1024, &sends), Logger: quietLogger()}
+
+	// Ask for far more than the upper bound; the clamp keeps a single
+	// invocation to maxEmbedBacklogBatch rows, and the chunker keeps each
+	// octen send to embedChunkSize.
+	out := runEmbedBacklog(t, a, EmbedBacklogInput{Batch: 10_000_000})
+	if !out.EmbedderUsed {
+		t.Fatal("expected embedder used")
+	}
+	if out.Embedded != seed || out.Remaining != 0 {
+		t.Fatalf("expected %d embedded / 0 remaining, got %+v", seed, out)
+	}
+
+	// Every send must be within the chunk bound, and the chunk boundaries
+	// must be 32, 32, 1 for 65 rows.
+	if len(sends) != 3 {
+		t.Fatalf("expected 3 octen sends (32+32+1), got %d: %v", len(sends), sends)
+	}
+	for i, n := range sends {
+		if n <= 0 || n > embedChunkSize {
+			t.Fatalf("send %d had %d passages, want 1..=%d", i, n, embedChunkSize)
+		}
+	}
+	if sends[0] != embedChunkSize || sends[1] != embedChunkSize || sends[2] != seed-2*embedChunkSize {
+		t.Fatalf("expected chunk boundaries [%d %d %d], got %v",
+			embedChunkSize, embedChunkSize, seed-2*embedChunkSize, sends)
+	}
+}
+
+// TestEmbedBacklog_ClampsBatchUpperBound asserts the constant relationship the
+// clamp relies on without needing a DB: a request above the upper bound is
+// reduced to maxEmbedBacklogBatch, and the chunk size never exceeds it.
+func TestEmbedBacklog_ClampsBatchUpperBound(t *testing.T) {
+	if embedChunkSize > maxEmbedBacklogBatch {
+		t.Fatalf("embedChunkSize (%d) must not exceed maxEmbedBacklogBatch (%d)",
+			embedChunkSize, maxEmbedBacklogBatch)
+	}
+	if maxEmbedBacklogBatch < defaultEmbedBacklogBatch {
+		t.Fatalf("maxEmbedBacklogBatch (%d) must be >= defaultEmbedBacklogBatch (%d)",
+			maxEmbedBacklogBatch, defaultEmbedBacklogBatch)
+	}
+	// octen's documented soft cap is ~32 passages per send; keep the chunk at
+	// or below that so we never trip its warning.
+	if embedChunkSize > 32 {
+		t.Fatalf("embedChunkSize (%d) exceeds octen's ~32 passage soft cap", embedChunkSize)
+	}
+}
 
 // failingEmbedder returns an octen.Client pointed at a server that always
 // replies 500, so EmbedPassage returns an error. This fakes a reachable-but-

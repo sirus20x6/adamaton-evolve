@@ -108,18 +108,32 @@ func fakeEmbedder(t *testing.T, dim int) *octen.Client {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Mirror the /v1/embeddings response shape octen.embed expects:
-		// {"data":[{"embedding":[...],"index":i}, ...]}. We don't bother
-		// parsing the request count; one item is enough for these tests
-		// (they embed a single passage/query at a time).
-		vec := make([]float32, dim)
-		for i := range vec {
-			vec[i] = 0.01
+		// {"data":[{"embedding":[...],"index":i}, ...]}. octen validates that
+		// the response item count matches the request input count, so we read
+		// the request's `input` array and echo one vector per input — this
+		// keeps the fake correct for batched EmbedPassage calls (e.g. the
+		// chunked EmbedBacklog path), not just single-passage requests.
+		n := requestInputCount(r)
+		if n == 0 {
+			n = 1
 		}
 		w.Header().Set("Content-Type", "application/json")
-		writeEmbedResp(w, vec)
+		writeEmbedResp(w, dim, n)
 	}))
 	t.Cleanup(srv.Close)
 	return octen.NewClient(srv.URL, "test-embed", quietLogger())
+}
+
+// requestInputCount decodes the octen /v1/embeddings request body and returns
+// how many inputs it carries. octen sends {"model","input":[...],"input_type"}.
+func requestInputCount(r *http.Request) int {
+	var req struct {
+		Input []string `json:"input"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		return 0
+	}
+	return len(req.Input)
 }
 
 // writeFakeOpenCode writes a small executable shell script that emulates
@@ -157,8 +171,9 @@ func writeExecutable(t *testing.T, path, body string) error {
 	return os.WriteFile(path, []byte(body), 0o755)
 }
 
-// writeEmbedResp encodes the octen /v1/embeddings response body.
-func writeEmbedResp(w http.ResponseWriter, vec []float32) {
+// writeEmbedResp encodes the octen /v1/embeddings response body with n
+// fixed-value dim-length vectors (one per request input).
+func writeEmbedResp(w http.ResponseWriter, dim, n int) {
 	type item struct {
 		Embedding []float32 `json:"embedding"`
 		Index     int       `json:"index"`
@@ -166,7 +181,15 @@ func writeEmbedResp(w http.ResponseWriter, vec []float32) {
 	type resp struct {
 		Data []item `json:"data"`
 	}
-	_ = json.NewEncoder(w).Encode(resp{Data: []item{{Embedding: vec, Index: 0}}})
+	out := resp{Data: make([]item, n)}
+	for i := 0; i < n; i++ {
+		vec := make([]float32, dim)
+		for j := range vec {
+			vec[j] = 0.01
+		}
+		out.Data[i] = item{Embedding: vec, Index: i}
+	}
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 // jsonEscape escapes a string for safe inlining inside a double-quoted JSON

@@ -1,0 +1,11 @@
+-- 0021_distill_candidates_analyze.down.sql — reverse of
+-- 0021_distill_candidates_analyze.up.sql.
+--
+-- Intentionally a no-op:
+--  * ANALYZE only refreshes planner statistics; there is nothing to undo.
+--  * distill_candidates_unused_idx is OWNED by migration 0009 (its .down.sql
+--    drops it). 0021 only re-asserts it with IF NOT EXISTS as a safety net,
+--    so dropping it here would wrongly remove an index 0009 still expects.
+--
+-- A statement is required so golang-migrate's pgx5 driver has a body to run.
+SELECT 1;

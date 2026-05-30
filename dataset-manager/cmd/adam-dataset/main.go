@@ -30,6 +30,11 @@ const (
 	defaultTemporal  = "localhost:7233"
 	defaultTaskQueue = "dataset-mgr"
 	defaultNamespace = "default"
+
+	// maxDisplayTags bounds how many tag rows `show` pulls + prints for a
+	// single dataset. A bulk import can attach thousands of tags; this keeps
+	// the query (and the one-line render) from loading them all.
+	maxDisplayTags = 200
 )
 
 func main() {
@@ -197,7 +202,13 @@ func showDataset(ctx context.Context, st *store.Store, slug string) error {
 
 	fmt.Printf("dataset: %s\n  name:   %s\n  task:   %s\n", slug, displayName, taskType)
 
-	tagRows, err := st.Pool.Query(ctx, `SELECT tag FROM evo_datasets.dataset_tags WHERE dataset_id = $1 ORDER BY tag`, slug)
+	// Cap the tag fetch: a bulk-imported dataset can accumulate thousands of
+	// tag rows, and `show` only displays them on one line. Fetch one past the
+	// display cap so we can tell the operator the list is truncated rather
+	// than silently pulling the whole table into memory.
+	tagRows, err := st.Pool.Query(ctx,
+		`SELECT tag FROM evo_datasets.dataset_tags WHERE dataset_id = $1 ORDER BY tag LIMIT $2`,
+		slug, maxDisplayTags+1)
 	if err != nil {
 		return err
 	}
@@ -208,8 +219,20 @@ func showDataset(ctx context.Context, st *store.Store, slug string) error {
 		tags = append(tags, t)
 	}
 	tagRows.Close()
+	if err := tagRows.Err(); err != nil {
+		return err
+	}
+	truncated := false
+	if len(tags) > maxDisplayTags {
+		tags = tags[:maxDisplayTags]
+		truncated = true
+	}
 	if len(tags) > 0 {
-		fmt.Printf("  tags:   %s\n", strings.Join(tags, ", "))
+		line := strings.Join(tags, ", ")
+		if truncated {
+			line += fmt.Sprintf(", … (showing first %d)", maxDisplayTags)
+		}
+		fmt.Printf("  tags:   %s\n", line)
 	}
 
 	verRows, err := st.Pool.Query(ctx, `

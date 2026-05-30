@@ -19,11 +19,12 @@ import (
 )
 
 // EnsureSchedules installs the evolve subsystem's Temporal Schedules:
-// the embedding backfill, the jobs-retention purge, and the stale-worker
-// cleanup. Callers (evo-worker main or the consolidated adamaton-worker)
-// invoke it once at boot after Register, log-and-continue on error.
+// the embedding backfill, the jobs-retention purge, the stale-worker
+// cleanup, and the distill_candidates ANALYZE. Callers (evo-worker main or
+// the consolidated adamaton-worker) invoke it once at boot after Register,
+// log-and-continue on error.
 //
-// The three ensures are independent — a failure in one is collected and
+// The ensures are independent — a failure in one is collected and
 // the others still attempt to install, so a single already-running schedule
 // quirk can't block the rest. The first non-nil error is returned (others
 // are logged) so the caller's existing log-and-continue handling is intact.
@@ -36,6 +37,7 @@ func EnsureSchedules(ctx context.Context, c client.Client, taskQueue string, log
 		ensureEmbedBacklogSchedule,
 		ensurePurgeJobsSchedule,
 		ensureCleanupWorkersSchedule,
+		ensureAnalyzeDistillSchedule,
 	} {
 		if err := ensure(ctx, c, taskQueue, logger); err != nil {
 			logger.WithError(err).Warn("EnsureSchedules: a schedule failed to install")
@@ -177,6 +179,49 @@ func ensureCleanupWorkersSchedule(ctx context.Context, c client.Client, taskQueu
 	}
 	logger.WithField("schedule_id", workflows.ScheduleIDCleanupWorker).
 		Info("cleanup-workers schedule created")
+	return nil
+}
+
+// ensureAnalyzeDistillSchedule installs the Temporal Schedule that fires
+// AnalyzeDistillCandidatesWorkflow to refresh planner statistics on
+// evo.distill_candidates. Migration 0009's partial index
+// (distill_candidates_unused_idx) only stays useful while stats track the
+// shrinking fraction of unconsumed valid_correction rows; if autovacuum's
+// ANALYZE lags, the trainer dataprep SELECT can revert to a full scan. Hourly
+// keeps stats fresh between autovacuum passes without meaningful cost (ANALYZE
+// on this small table is cheap).
+//
+// Idempotent via isAlreadyExistsErr.
+func ensureAnalyzeDistillSchedule(ctx context.Context, c client.Client, taskQueue string, logger *logrus.Logger) error {
+	scheduleClient := c.ScheduleClient()
+	_, err := scheduleClient.Create(ctx, client.ScheduleOptions{
+		ID: workflows.ScheduleIDAnalyzeDistill,
+		Spec: client.ScheduleSpec{
+			Intervals: []client.ScheduleIntervalSpec{
+				{Every: 1 * time.Hour},
+			},
+		},
+		Action: &client.ScheduleWorkflowAction{
+			ID:        workflows.ScheduleIDAnalyzeDistill,
+			Workflow:  workflows.AnalyzeDistillCandidatesWorkflow,
+			TaskQueue: taskQueue,
+		},
+		// ANALYZE is idempotent and quick; overlapping runs would just
+		// re-collect the same stats, but skipping keeps it tidy.
+		Overlap:       enums.SCHEDULE_OVERLAP_POLICY_SKIP,
+		CatchupWindow: 1 * time.Hour,
+		Note:          "refresh planner stats on evo.distill_candidates",
+	})
+	if err != nil {
+		if isAlreadyExistsErr(err) {
+			logger.WithField("schedule_id", workflows.ScheduleIDAnalyzeDistill).
+				Info("analyze-distill schedule already exists; reusing")
+			return nil
+		}
+		return err
+	}
+	logger.WithField("schedule_id", workflows.ScheduleIDAnalyzeDistill).
+		Info("analyze-distill schedule created")
 	return nil
 }
 

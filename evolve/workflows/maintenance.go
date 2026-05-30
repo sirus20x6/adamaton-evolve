@@ -13,8 +13,9 @@ import (
 // consts so the schedule bootstrap (workerentry.EnsureSchedules) and any
 // future trigger/inspect tooling agree on the names.
 const (
-	ScheduleIDPurgeJobs     = "evo-purge-jobs"
-	ScheduleIDCleanupWorker = "evo-cleanup-workers"
+	ScheduleIDPurgeJobs      = "evo-purge-jobs"
+	ScheduleIDCleanupWorker  = "evo-cleanup-workers"
+	ScheduleIDAnalyzeDistill = "evo-analyze-distill-candidates"
 )
 
 // PurgeJobsWorkflowInput configures a retention run. RetentionDays + Limit
@@ -121,5 +122,41 @@ func CleanupWorkersWorkflow(ctx workflow.Context, in CleanupWorkersWorkflowInput
 	}
 	logger.Info("CleanupWorkersWorkflow complete",
 		"marked_offline", result.MarkedOffline, "removed", result.Removed)
+	return result, nil
+}
+
+// AnalyzeDistillCandidatesWorkflowResult reports whether the ANALYZE ran.
+type AnalyzeDistillCandidatesWorkflowResult struct {
+	Analyzed bool `json:"analyzed"`
+}
+
+// AnalyzeDistillCandidatesWorkflow runs a single ANALYZE on
+// evo.distill_candidates so the partial index from migration 0009 keeps fresh
+// planner stats and the trainer dataprep SELECT stays off a full table scan.
+// One-shot activity call (ANALYZE is set-based and cheap); scheduled on an
+// interval well inside the window where stats would otherwise drift between
+// autovacuum passes.
+func AnalyzeDistillCandidatesWorkflow(ctx workflow.Context) (*AnalyzeDistillCandidatesWorkflowResult, error) {
+	logger := workflow.GetLogger(ctx)
+	actCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		StartToCloseTimeout: 2 * time.Minute,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    1 * time.Second,
+			BackoffCoefficient: 2.0,
+			MaximumInterval:    30 * time.Second,
+			MaximumAttempts:    3,
+		},
+	})
+
+	var ma *activities.MaintenanceActivities
+	var out *activities.AnalyzeDistillCandidatesOutput
+	if err := workflow.ExecuteActivity(actCtx, ma.AnalyzeDistillCandidates).Get(actCtx, &out); err != nil {
+		return nil, err
+	}
+	result := &AnalyzeDistillCandidatesWorkflowResult{}
+	if out != nil {
+		result.Analyzed = out.Analyzed
+	}
+	logger.Info("AnalyzeDistillCandidatesWorkflow complete", "analyzed", result.Analyzed)
 	return result, nil
 }
