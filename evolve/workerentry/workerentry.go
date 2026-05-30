@@ -53,6 +53,8 @@ func Register(w worker.Worker, d Deps) {
 	w.RegisterWorkflow(workflows.EvaluateWorkflow)
 	w.RegisterWorkflow(workflows.EvolutionWorkflow)
 	w.RegisterWorkflow(workflows.EmbedBacklogWorkflow)
+	w.RegisterWorkflow(workflows.PurgeJobsWorkflow)
+	w.RegisterWorkflow(workflows.CleanupWorkersWorkflow)
 
 	w.RegisterActivity(&activities.SmokeActivities{Store: d.Store, Logger: d.Logger})
 	w.RegisterActivity(&activities.PersistActivities{Store: d.Store, Logger: d.Logger})
@@ -74,4 +76,5 @@ func Register(w worker.Worker, d Deps) {
 		DRBaseURL: d.DRBaseURL,
 		Logger:    d.Logger,
 	})
+	w.RegisterActivity(&activities.MaintenanceActivities{Store: d.Store, Logger: d.Logger})
 }

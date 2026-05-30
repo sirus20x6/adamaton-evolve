@@ -16,6 +16,8 @@ import (
 	"github.com/sirupsen/logrus"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
+
+	"github.com/sirus20x6/adamaton-evolve/evolve/metrics"
 )
 
 // KernelEvalInput is the activity payload. CandidatePath + TaskPath are
@@ -220,15 +222,19 @@ func (a *KernelEvaluatorActivities) EvaluateKernel(ctx context.Context, in Kerne
 	// verdict (Compiled / Correct) as authoritative.
 	if runErr != nil {
 		if errors.Is(subCtx.Err(), context.DeadlineExceeded) || errors.Is(runErr, context.DeadlineExceeded) {
+			metrics.EvalTimeout()
 			return nil, fmt.Errorf("EvaluateKernel: subprocess timed out after %s (target=%s): %w (stderr_tail=%s)",
 				timeout, dispatchTarget, runErr, tailString(string(stderr), 1024))
 		}
 		if errors.Is(subCtx.Err(), context.Canceled) || errors.Is(runErr, context.Canceled) {
+			// Cancellation (worker shutdown) isn't an evaluator-health
+			// signal, so it's left out of the up/down gauge counters.
 			return nil, fmt.Errorf("EvaluateKernel: subprocess cancelled (target=%s): %w", dispatchTarget, runErr)
 		}
 		if len(stdout) == 0 {
 			// Subprocess died before emitting JSON — process killed, OOM,
 			// missing python, etc. Surface to the workflow.
+			metrics.EvalFail()
 			return nil, fmt.Errorf("EvaluateKernel: subprocess failed (target=%s): %w (stderr_tail=%s)",
 				dispatchTarget, runErr, tailString(string(stderr), 2048))
 		}
@@ -243,6 +249,7 @@ func (a *KernelEvaluatorActivities) EvaluateKernel(ctx context.Context, in Kerne
 		// Evaluator output is unparseable — the evaluator itself is
 		// broken or returned non-JSON noise. This is NOT
 		// "compiled=false"; it's "we don't know what happened".
+		metrics.EvalFail()
 		return nil, fmt.Errorf("EvaluateKernel: parse run.py output as JSON (target=%s): %w (stdout_tail=%s, stderr_tail=%s)",
 			dispatchTarget, err,
 			tailString(string(stdout), 2048),
@@ -259,6 +266,10 @@ func (a *KernelEvaluatorActivities) EvaluateKernel(ctx context.Context, in Kerne
 		out.Artifacts["stderr_tail"] = tailString(string(stderr), 4096)
 	}
 
+	// Evaluator ran to completion and emitted parseable JSON — the
+	// subprocess itself is healthy regardless of the compiled/correct
+	// verdict, so this is the eval_ok / evaluator_up signal.
+	metrics.EvalOK()
 	log.WithFields(logrus.Fields{
 		"compiled": out.Compiled,
 		"correct":  out.Correct,
@@ -387,7 +398,7 @@ func (a *KernelEvaluatorActivities) buildRemoteCommand(
 }
 
 // shellQuote wraps s in single quotes, escaping any embedded single
-// quotes by the standard '\'' trick. Safe to feed into /bin/sh -c.
+// quotes by the standard '\” trick. Safe to feed into /bin/sh -c.
 func shellQuote(s string) string {
 	if s == "" {
 		return "''"

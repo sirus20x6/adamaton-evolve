@@ -19,6 +19,7 @@ import (
 
 	"github.com/sirus20x6/adamaton-core/octen"
 	"github.com/sirus20x6/adamaton-core/workerregistry"
+	"github.com/sirus20x6/adamaton-evolve/evolve/metrics"
 	"github.com/sirus20x6/adamaton-evolve/evolve/store"
 	"github.com/sirus20x6/adamaton-evolve/evolve/workerentry"
 )
@@ -114,6 +115,17 @@ func main() {
 		logger.WithError(err).Warn("EnsureSchedules failed; worker continues without scheduled backfill")
 	}
 
+	// Observability: publish the evo-worker counters/gauges (expvar) and
+	// start two background samplers. Per the component's no-HTTP-server
+	// rule we expose metrics via periodic structured-log snapshots plus
+	// a GPU-memory poller that feeds the gpu_mem_* gauges. Both honour
+	// ctx and stop on shutdown; both are no-ops when their interval is 0.
+	metrics.Init()
+	gpuPollInterval := envDuration("EVO_GPU_POLL_INTERVAL", 30*time.Second)
+	metrics.StartGPUPoller(ctx, gpuPollInterval, metrics.NvidiaSMISampler{}, logger)
+	metricsLogInterval := envDuration("EVO_METRICS_LOG_INTERVAL", 5*time.Minute)
+	metrics.StartSnapshotLogger(ctx, metricsLogInterval, logger)
+
 	kernelTarget := "local"
 	if kernelRemote != "" {
 		kernelTarget = "ssh:" + kernelRemote
@@ -139,6 +151,24 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// envDuration parses key as a Go duration (e.g. "30s", "5m"). A value of
+// "0" / "off" disables the associated sampler (returns 0); a missing or
+// unparseable value falls back to the default.
+func envDuration(key string, fallback time.Duration) time.Duration {
+	v, ok := os.LookupEnv(key)
+	if !ok || v == "" {
+		return fallback
+	}
+	if v == "off" {
+		return 0
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return fallback
+	}
+	return d
 }
 
 // dialTemporalWithRetry retries the Temporal client dial with linear

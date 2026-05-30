@@ -17,6 +17,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
 	"go.temporal.io/sdk/activity"
+
+	"github.com/sirus20x6/adamaton-evolve/evolve/metrics"
 )
 
 // MutateInput is the per-iteration mutator payload. The workflow
@@ -218,18 +220,25 @@ func (a *MutateActivities) Mutate(ctx context.Context, in MutateInput) (*MutateO
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		// Count only real mutation outcomes (opencode invoked and
+		// failed). Earlier returns are input-validation / setup errors,
+		// not a mutator producing a bad candidate, so they're excluded.
+		metrics.MutateFail()
 		return nil, fmt.Errorf("MutateActivity: opencode failed: %w; stderr=%s", err, tailString(stderr.String(), 2048))
 	}
 
 	candidate, llmMeta, err := extractCandidate(stdout.Bytes(), candidatePath)
 	if err != nil {
+		metrics.MutateFail()
 		return nil, fmt.Errorf("MutateActivity: extract candidate: %w; stderr=%s", err, tailString(stderr.String(), 2048))
 	}
 
 	if err := os.WriteFile(candidatePath, []byte(candidate), 0o644); err != nil {
+		metrics.MutateFail()
 		return nil, fmt.Errorf("MutateActivity: write candidate.py: %w", err)
 	}
 
+	metrics.MutateOK()
 	return &MutateOutput{
 		CandidatePath:   candidatePath,
 		CandidateSource: candidate,
