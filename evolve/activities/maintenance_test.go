@@ -160,3 +160,31 @@ func workerExists(t *testing.T, st *store.Store, id string) bool {
 	}
 	return n > 0
 }
+
+func TestAnalyzeDistillCandidates_RefreshesStats(t *testing.T) {
+	st := newTestStore(t)
+	a := &MaintenanceActivities{Store: st, Logger: quietLogger()}
+	ctx := context.Background()
+
+	out, err := a.AnalyzeDistillCandidates(ctx)
+	if err != nil {
+		t.Fatalf("AnalyzeDistillCandidates: %v", err)
+	}
+	if !out.Analyzed {
+		t.Fatal("expected Analyzed=true")
+	}
+
+	// A manual ANALYZE stamps last_analyze in pg_stat_user_tables (distinct
+	// from last_autoanalyze). Confirm the activity actually ran an ANALYZE
+	// against evo.distill_candidates rather than silently no-opping.
+	var hasLastAnalyze bool
+	if err := st.Pool.QueryRow(ctx, `
+		SELECT last_analyze IS NOT NULL
+		FROM pg_stat_user_tables
+		WHERE schemaname = 'evo' AND relname = 'distill_candidates'`).Scan(&hasLastAnalyze); err != nil {
+		t.Fatalf("read pg_stat_user_tables: %v", err)
+	}
+	if !hasLastAnalyze {
+		t.Fatal("expected last_analyze to be set after AnalyzeDistillCandidates")
+	}
+}

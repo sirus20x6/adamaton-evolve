@@ -94,6 +94,23 @@ type EmbedBacklogOutput struct {
 	EmbedderUsed bool `json:"embedder_used"`
 }
 
+const (
+	// defaultEmbedBacklogBatch is the per-invocation row cap used when the
+	// caller passes Batch<=0.
+	defaultEmbedBacklogBatch = 64
+	// maxEmbedBacklogBatch is the hard upper bound on how many NULL rows a
+	// single EmbedBacklog invocation will pull into memory. Without this an
+	// operator (or a buggy schedule) could pass Batch=10_000_000 against a
+	// >1M-NULL backlog and OOM the worker marshalling every passage at once.
+	// The workflow loops until the backlog drains, so clamping here only
+	// changes how many ticks it takes, never the end state.
+	maxEmbedBacklogBatch = 512
+	// embedChunkSize caps how many passages go to octen in one EmbedPassage
+	// call. octen warns past ~32 passages (the sidecar batches internally),
+	// so we keep each send small regardless of the fetch batch size.
+	embedChunkSize = 32
+)
+
 // MemoryActivities wires together the three retrieval/write paths:
 // pgvector queries against evo.insights, optional deepresearcher
 // HTTP calls, and the Octen embedder. All three are independently
@@ -328,7 +345,17 @@ func (a *MemoryActivities) EmbedBacklog(ctx context.Context, in EmbedBacklogInpu
 	}
 	batch := in.Batch
 	if batch <= 0 {
-		batch = 64
+		batch = defaultEmbedBacklogBatch
+	}
+	if batch > maxEmbedBacklogBatch {
+		// Clamp so a large/unvalidated batch can't OOM the worker by
+		// materialising every passage up front. The backlog still drains
+		// across successive scheduled ticks.
+		log.WithFields(logrus.Fields{
+			"requested": batch,
+			"clamped":   maxEmbedBacklogBatch,
+		}).Warn("EmbedBacklog: batch clamped to upper bound")
+		batch = maxEmbedBacklogBatch
 	}
 
 	// Embedder unavailable → no-op, but still report the backlog size
@@ -377,9 +404,24 @@ func (a *MemoryActivities) EmbedBacklog(ctx context.Context, in EmbedBacklogInpu
 	}
 
 	embedded := 0
-	for _, it := range items {
-		activity.RecordHeartbeat(ctx, it.id)
-		vecs, err := a.Octen.EmbedPassage(ctx, []string{it.text})
+	// Send to octen in chunks of at most embedChunkSize passages so a single
+	// HTTP request never carries the whole batch (octen warns past ~32). Each
+	// chunk's text is the only thing held for that send; the per-row UPDATE +
+	// metrics + mid-batch-failure semantics are preserved exactly.
+	for start := 0; start < len(items); start += embedChunkSize {
+		end := start + embedChunkSize
+		if end > len(items) {
+			end = len(items)
+		}
+		chunk := items[start:end]
+
+		texts := make([]string, len(chunk))
+		for i, it := range chunk {
+			activity.RecordHeartbeat(ctx, it.id)
+			texts[i] = it.text
+		}
+
+		vecs, err := a.Octen.EmbedPassage(ctx, texts)
 		if err != nil {
 			// Embedder went unreachable mid-batch (e.g. vLLM down).
 			// Stop now and signal the workflow to wait for the next
@@ -395,22 +437,40 @@ func (a *MemoryActivities) EmbedBacklog(ctx context.Context, in EmbedBacklogInpu
 			}
 			return &EmbedBacklogOutput{Embedded: embedded, Remaining: remaining, EmbedderUsed: false}, nil
 		}
-		if len(vecs) != 1 || vecs[0] == nil {
-			// Enabled embedder returned success but no usable vector for
-			// this row; used to be a silent skip. Count it and keep going —
-			// one bad row shouldn't abort the batch, but a flood of them
-			// (embedder degraded) is now visible.
+		if len(vecs) != len(chunk) {
+			// Defensive: octen.EmbedPassage already errors on a count
+			// mismatch, but guard anyway so a short response can't index
+			// out of range below.
 			metrics.EmbedFail()
-			log.WithField("insight_id", it.id).Warn("EmbedBacklog: empty embedding; skipping row")
-			continue
+			log.WithFields(logrus.Fields{
+				"want": len(chunk),
+				"got":  len(vecs),
+			}).Warn("EmbedBacklog: embedding count mismatch; stopping batch")
+			remaining, cerr := a.countNullEmbeddings(ctx)
+			if cerr != nil {
+				return nil, cerr
+			}
+			return &EmbedBacklogOutput{Embedded: embedded, Remaining: remaining, EmbedderUsed: false}, nil
 		}
-		vec := pgvector.NewVector(vecs[0])
-		const upd = `UPDATE evo.insights SET embedding = $1 WHERE id = $2 AND embedding IS NULL`
-		if _, err := a.Store.Pool.Exec(ctx, upd, vec, it.id); err != nil {
-			return nil, fmt.Errorf("EmbedBacklog: update id=%d: %w", it.id, err)
+
+		for i, it := range chunk {
+			if vecs[i] == nil {
+				// Enabled embedder returned success but no usable vector for
+				// this row; used to be a silent skip. Count it and keep going —
+				// one bad row shouldn't abort the batch, but a flood of them
+				// (embedder degraded) is now visible.
+				metrics.EmbedFail()
+				log.WithField("insight_id", it.id).Warn("EmbedBacklog: empty embedding; skipping row")
+				continue
+			}
+			vec := pgvector.NewVector(vecs[i])
+			const upd = `UPDATE evo.insights SET embedding = $1 WHERE id = $2 AND embedding IS NULL`
+			if _, err := a.Store.Pool.Exec(ctx, upd, vec, it.id); err != nil {
+				return nil, fmt.Errorf("EmbedBacklog: update id=%d: %w", it.id, err)
+			}
+			metrics.EmbedOK()
+			embedded++
 		}
-		metrics.EmbedOK()
-		embedded++
 	}
 
 	remaining, err := a.countNullEmbeddings(ctx)

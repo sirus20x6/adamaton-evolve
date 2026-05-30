@@ -173,3 +173,33 @@ func (a *MaintenanceActivities) CleanupStaleWorkers(ctx context.Context, in Clea
 	}).Info("CleanupStaleWorkers: sweep complete")
 	return &CleanupWorkersOutput{MarkedOffline: marked, Removed: removed}, nil
 }
+
+// AnalyzeDistillCandidatesOutput. Analyzed is true once the ANALYZE has run
+// (it always does unless the table is missing, which never happens after the
+// 0009 migration).
+type AnalyzeDistillCandidatesOutput struct {
+	Analyzed bool `json:"analyzed"`
+}
+
+// AnalyzeDistillCandidates refreshes planner statistics on
+// evo.distill_candidates so the partial index from migration 0009
+// (distill_candidates_unused_idx, WHERE label='valid_correction' AND
+// used_in_run IS NULL) keeps getting used. As the trainer stamps used_in_run
+// on consumed rows, the fraction matching that partial predicate shrinks
+// fast; if autovacuum's ANALYZE lags, the planner can mis-estimate the
+// index's selectivity and revert the dataprep SELECT to a full table scan.
+// Running ANALYZE on a Temporal Schedule keeps stats fresh between autovacuum
+// passes. ANALYZE is transaction-safe and cheap on this small table; we do
+// NOT use VACUUM/REINDEX CONCURRENTLY here (those can't run inside the
+// activity's statement boundary the way ANALYZE can, and aren't needed).
+func (a *MaintenanceActivities) AnalyzeDistillCandidates(ctx context.Context) (*AnalyzeDistillCandidatesOutput, error) {
+	log := a.Logger
+	if log == nil {
+		log = logrus.New()
+	}
+	if _, err := a.Store.Pool.Exec(ctx, `ANALYZE evo.distill_candidates`); err != nil {
+		return nil, fmt.Errorf("AnalyzeDistillCandidates: analyze: %w", err)
+	}
+	log.Info("AnalyzeDistillCandidates: stats refreshed")
+	return &AnalyzeDistillCandidatesOutput{Analyzed: true}, nil
+}
