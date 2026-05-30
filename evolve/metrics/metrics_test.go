@@ -43,6 +43,34 @@ func TestEvaluatorUpGauge(t *testing.T) {
 	}
 }
 
+func TestEmbedCounters(t *testing.T) {
+	Init()
+	before := Snapshot()
+	EmbedOK()
+	EmbedOK()
+	EmbedFail()
+	after := Snapshot()
+
+	if after["embed_ok_total"]-before["embed_ok_total"] != 2 {
+		t.Errorf("embed_ok delta = %d, want 2", after["embed_ok_total"]-before["embed_ok_total"])
+	}
+	if after["embed_fail_total"]-before["embed_fail_total"] != 1 {
+		t.Errorf("embed_fail delta = %d, want 1", after["embed_fail_total"]-before["embed_fail_total"])
+	}
+}
+
+func TestEmbedderUpGauge(t *testing.T) {
+	Init()
+	EmbedOK()
+	if Snapshot()["embedder_up"] != 1 {
+		t.Fatal("expected embedder_up=1 after EmbedOK")
+	}
+	EmbedFail()
+	if Snapshot()["embedder_up"] != 0 {
+		t.Fatal("expected embedder_up=0 after EmbedFail")
+	}
+}
+
 func TestParseNvidiaMem_Sums(t *testing.T) {
 	used, total, err := parseNvidiaMem("1024, 24576\n2048, 24576\n")
 	if err != nil {

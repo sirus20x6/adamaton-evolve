@@ -16,6 +16,7 @@ import (
 	"go.temporal.io/sdk/activity"
 
 	"github.com/sirus20x6/adamaton-core/octen"
+	"github.com/sirus20x6/adamaton-evolve/evolve/metrics"
 	"github.com/sirus20x6/adamaton-evolve/evolve/store"
 )
 
@@ -258,11 +259,22 @@ func (a *MemoryActivities) WriteInsight(ctx context.Context, in MemoryWriteInput
 		}
 		vecs, err := a.Octen.EmbedPassage(ctx, []string{text})
 		if err != nil {
+			// Embedder reachable-and-enabled but errored: a real failure,
+			// not the configured-off case. Count it so a systematic outage
+			// shows up as a rising embed_fail_total rate / embedder_up=0.
+			metrics.EmbedFail()
 			log.WithError(err).Warn("WriteInsight: embedder failed; storing NULL embedding")
 		} else if len(vecs) == 1 && vecs[0] != nil {
 			v := pgvector.NewVector(vecs[0])
 			embedding = &v
 			embedderUsed = true
+			metrics.EmbedOK()
+		} else {
+			// Enabled embedder returned success but no usable vector for the
+			// row (nil/empty/short response). Used to land a NULL embedding
+			// silently; now it's a counted failure.
+			metrics.EmbedFail()
+			log.Warn("WriteInsight: embedder returned empty vector; storing NULL embedding")
 		}
 	}
 
@@ -372,6 +384,9 @@ func (a *MemoryActivities) EmbedBacklog(ctx context.Context, in EmbedBacklogInpu
 			// Embedder went unreachable mid-batch (e.g. vLLM down).
 			// Stop now and signal the workflow to wait for the next
 			// scheduled tick rather than spin against a dead endpoint.
+			// Count the failure so a systematic outage is visible as a
+			// rising embed_fail_total / embedder_up=0.
+			metrics.EmbedFail()
 			log.WithError(err).WithField("embedded", embedded).
 				Warn("EmbedBacklog: embedder unreachable; stopping batch")
 			remaining, cerr := a.countNullEmbeddings(ctx)
@@ -381,6 +396,11 @@ func (a *MemoryActivities) EmbedBacklog(ctx context.Context, in EmbedBacklogInpu
 			return &EmbedBacklogOutput{Embedded: embedded, Remaining: remaining, EmbedderUsed: false}, nil
 		}
 		if len(vecs) != 1 || vecs[0] == nil {
+			// Enabled embedder returned success but no usable vector for
+			// this row; used to be a silent skip. Count it and keep going —
+			// one bad row shouldn't abort the batch, but a flood of them
+			// (embedder degraded) is now visible.
+			metrics.EmbedFail()
 			log.WithField("insight_id", it.id).Warn("EmbedBacklog: empty embedding; skipping row")
 			continue
 		}
@@ -389,6 +409,7 @@ func (a *MemoryActivities) EmbedBacklog(ctx context.Context, in EmbedBacklogInpu
 		if _, err := a.Store.Pool.Exec(ctx, upd, vec, it.id); err != nil {
 			return nil, fmt.Errorf("EmbedBacklog: update id=%d: %w", it.id, err)
 		}
+		metrics.EmbedOK()
 		embedded++
 	}
 
