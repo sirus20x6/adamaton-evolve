@@ -18,15 +18,33 @@ import (
 	"github.com/sirus20x6/adamaton-evolve/evolve/workflows"
 )
 
-// EnsureSchedules installs the evolve subsystem's Temporal Schedules.
-// Today that's just the embedding backfill; callers (evo-worker main
-// or the consolidated adamaton-worker) invoke it once at boot after
-// Register, log-and-continue on error.
+// EnsureSchedules installs the evolve subsystem's Temporal Schedules:
+// the embedding backfill, the jobs-retention purge, and the stale-worker
+// cleanup. Callers (evo-worker main or the consolidated adamaton-worker)
+// invoke it once at boot after Register, log-and-continue on error.
+//
+// The three ensures are independent — a failure in one is collected and
+// the others still attempt to install, so a single already-running schedule
+// quirk can't block the rest. The first non-nil error is returned (others
+// are logged) so the caller's existing log-and-continue handling is intact.
 func EnsureSchedules(ctx context.Context, c client.Client, taskQueue string, logger *logrus.Logger) error {
 	if logger == nil {
 		logger = logrus.New()
 	}
-	return ensureEmbedBacklogSchedule(ctx, c, taskQueue, logger)
+	var firstErr error
+	for _, ensure := range []func(context.Context, client.Client, string, *logrus.Logger) error{
+		ensureEmbedBacklogSchedule,
+		ensurePurgeJobsSchedule,
+		ensureCleanupWorkersSchedule,
+	} {
+		if err := ensure(ctx, c, taskQueue, logger); err != nil {
+			logger.WithError(err).Warn("EnsureSchedules: a schedule failed to install")
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
 }
 
 // ensureEmbedBacklogSchedule installs the 15-minute Temporal Schedule
@@ -73,6 +91,92 @@ func ensureEmbedBacklogSchedule(ctx context.Context, c client.Client, taskQueue 
 	}
 	logger.WithField("schedule_id", workflows.ScheduleIDEmbedBacklog).
 		Info("embed-backlog schedule created")
+	return nil
+}
+
+// ensurePurgeJobsSchedule installs the daily Temporal Schedule that fires
+// PurgeJobsWorkflow to trim old terminal-status rows from evo.jobs. The
+// dispatch ledger grows one row per submitted job and is never cleaned
+// inline, so without this the table accumulates forever. Daily cadence
+// keeps the per-run delete volume small; the workflow itself batches.
+//
+// Idempotent via isAlreadyExistsErr, same as the embed-backlog schedule.
+func ensurePurgeJobsSchedule(ctx context.Context, c client.Client, taskQueue string, logger *logrus.Logger) error {
+	scheduleClient := c.ScheduleClient()
+	_, err := scheduleClient.Create(ctx, client.ScheduleOptions{
+		ID: workflows.ScheduleIDPurgeJobs,
+		Spec: client.ScheduleSpec{
+			Intervals: []client.ScheduleIntervalSpec{
+				{Every: 24 * time.Hour},
+			},
+		},
+		Action: &client.ScheduleWorkflowAction{
+			ID:        workflows.ScheduleIDPurgeJobs,
+			Workflow:  workflows.PurgeJobsWorkflow,
+			TaskQueue: taskQueue,
+			Args:      []interface{}{workflows.PurgeJobsWorkflowInput{}},
+		},
+		// A prior purge that's still draining a huge backlog shouldn't be
+		// stacked on by the next daily tick; the delete is idempotent but
+		// running two at once just contends on the same rows.
+		Overlap: enums.SCHEDULE_OVERLAP_POLICY_SKIP,
+		// Missing a daily run is harmless — the next run picks up the same
+		// (slightly larger) backlog. One make-up run is plenty.
+		CatchupWindow: 1 * time.Hour,
+		Note:          "purge old terminal-status evo.jobs rows",
+	})
+	if err != nil {
+		if isAlreadyExistsErr(err) {
+			logger.WithField("schedule_id", workflows.ScheduleIDPurgeJobs).
+				Info("purge-jobs schedule already exists; reusing")
+			return nil
+		}
+		return err
+	}
+	logger.WithField("schedule_id", workflows.ScheduleIDPurgeJobs).
+		Info("purge-jobs schedule created")
+	return nil
+}
+
+// ensureCleanupWorkersSchedule installs the Temporal Schedule that fires
+// CleanupWorkersWorkflow to mark stale (non-heartbeating) workers offline.
+// A worker killed without a clean shutdown (OOM, SIGKILL, power loss) never
+// runs its Close()-time offline write, so its evo.workers row stays 'active'
+// and the Nodes UI shows a ghost. This sweep retires those rows. Fires every
+// 2 minutes so the dashboard reflects reality quickly.
+//
+// Idempotent via isAlreadyExistsErr.
+func ensureCleanupWorkersSchedule(ctx context.Context, c client.Client, taskQueue string, logger *logrus.Logger) error {
+	scheduleClient := c.ScheduleClient()
+	_, err := scheduleClient.Create(ctx, client.ScheduleOptions{
+		ID: workflows.ScheduleIDCleanupWorker,
+		Spec: client.ScheduleSpec{
+			Intervals: []client.ScheduleIntervalSpec{
+				{Every: 2 * time.Minute},
+			},
+		},
+		Action: &client.ScheduleWorkflowAction{
+			ID:        workflows.ScheduleIDCleanupWorker,
+			Workflow:  workflows.CleanupWorkersWorkflow,
+			TaskQueue: taskQueue,
+			Args:      []interface{}{workflows.CleanupWorkersWorkflowInput{}},
+		},
+		// The sweep is a set-based UPDATE/DELETE; overlapping runs would just
+		// no-op against each other, but skipping keeps it tidy.
+		Overlap:       enums.SCHEDULE_OVERLAP_POLICY_SKIP,
+		CatchupWindow: 5 * time.Minute,
+		Note:          "mark stale (non-heartbeating) workers offline",
+	})
+	if err != nil {
+		if isAlreadyExistsErr(err) {
+			logger.WithField("schedule_id", workflows.ScheduleIDCleanupWorker).
+				Info("cleanup-workers schedule already exists; reusing")
+			return nil
+		}
+		return err
+	}
+	logger.WithField("schedule_id", workflows.ScheduleIDCleanupWorker).
+		Info("cleanup-workers schedule created")
 	return nil
 }
 
