@@ -48,6 +48,17 @@ var (
 	gpuMemUsedMB  *expvar.Int
 	gpuMemTotalMB *expvar.Int
 	gpuPollErr    *expvar.Int
+
+	// embed* track the insight-embedding path (WriteInsight inline embed +
+	// the scheduled EmbedBacklog drain). embedOK counts vectors that landed
+	// in evo.insights; embedFail counts the silent-skip cases that used to be
+	// invisible — the embedder erroring out OR returning a nil/empty vector
+	// for a row. embedderUp is a last-outcome gauge (1 = the most recent
+	// embed attempt produced a usable vector, 0 = it failed) so a systematic
+	// outage is one gauge read away, not a counter-rate computation.
+	embedOK    *expvar.Int
+	embedFail  *expvar.Int
+	embedderUp *expvar.Int
 )
 
 func ensureRoot() *expvar.Map {
@@ -62,6 +73,9 @@ func ensureRoot() *expvar.Map {
 		gpuMemUsedMB = newInt("gpu_mem_used_mb")
 		gpuMemTotalMB = newInt("gpu_mem_total_mb")
 		gpuPollErr = newInt("gpu_poll_error_total")
+		embedOK = newInt("embed_ok_total")
+		embedFail = newInt("embed_fail_total")
+		embedderUp = newInt("embedder_up")
 	})
 	return root
 }
@@ -115,6 +129,29 @@ func setGPUMem(usedMB, totalMB int64) {
 
 func gpuPollFailed() { ensureRoot(); gpuPollErr.Add(1) }
 
+// --- embedding outcome counters (called from the memory activities) --------
+
+// EmbedOK records an insight embedding that produced a usable vector and was
+// persisted. It also sets the embedder_up gauge to 1 so the last-known embed
+// health is readable without diffing counters.
+func EmbedOK() {
+	ensureRoot()
+	embedOK.Add(1)
+	embedderUp.Set(1)
+}
+
+// EmbedFail records an insight embedding that silently produced no vector —
+// either the embedder errored/was unreachable, or it returned a nil/empty
+// vector for the row. These cases used to land a NULL embedding (or skip the
+// row) with only a Warn log; the counter makes a systematic embedding outage
+// visible as a rising rate, and the embedder_up gauge flips to 0 so the most
+// recent failure is obvious at a glance.
+func EmbedFail() {
+	ensureRoot()
+	embedFail.Add(1)
+	embedderUp.Set(0)
+}
+
 // Snapshot returns the current counter/gauge values as a plain map. Used by
 // tests and by the structured-logging summary the worker emits periodically.
 func Snapshot() map[string]int64 {
@@ -129,6 +166,9 @@ func Snapshot() map[string]int64 {
 		"gpu_mem_used_mb":         gpuMemUsedMB.Value(),
 		"gpu_mem_total_mb":        gpuMemTotalMB.Value(),
 		"gpu_poll_error_total":    gpuPollErr.Value(),
+		"embed_ok_total":          embedOK.Value(),
+		"embed_fail_total":        embedFail.Value(),
+		"embedder_up":             embedderUp.Value(),
 	}
 }
 

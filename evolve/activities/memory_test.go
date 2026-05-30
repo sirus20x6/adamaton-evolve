@@ -9,7 +9,22 @@ import (
 	"go.temporal.io/sdk/testsuite"
 
 	"github.com/sirus20x6/adamaton-core/octen"
+	"github.com/sirus20x6/adamaton-evolve/evolve/metrics"
 )
+
+// failingEmbedder returns an octen.Client pointed at a server that always
+// replies 500, so EmbedPassage returns an error. This fakes a reachable-but-
+// broken embedder (e.g. vLLM up but the model crashed) to exercise the
+// embed-failure signal — distinct from the disabled (empty-URL) client, which
+// short-circuits without an HTTP call and is NOT counted as a failure.
+func failingEmbedder(t *testing.T) *octen.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	return octen.NewClient(srv.URL, "test-embed", quietLogger())
+}
 
 // runEmbedBacklog executes EmbedBacklog inside a Temporal activity test
 // environment so activity.RecordHeartbeat (called per row) has a valid
@@ -86,6 +101,103 @@ func TestWriteInsight_EmbedsWithFakeEmbedder(t *testing.T) {
 	}
 	if !hasEmb {
 		t.Fatal("expected non-NULL embedding")
+	}
+}
+
+func TestWriteInsight_EmbedFailureSignalsMetric(t *testing.T) {
+	st := newTestStore(t)
+	// Reachable-but-broken embedder: returns 500 so EmbedPassage errors.
+	a := &MemoryActivities{Store: st, Octen: failingEmbedder(t), Logger: quietLogger()}
+	ctx := context.Background()
+
+	before := metrics.Snapshot()
+	out, err := a.WriteInsight(ctx, MemoryWriteInput{
+		Domain: "kernel", Title: "broken-embed", Body: "embedder is down",
+	})
+	if err != nil {
+		t.Fatalf("WriteInsight should still land the row on embed failure: %v", err)
+	}
+	if out.EmbedderUsed {
+		t.Fatal("embedder should be reported unused on failure")
+	}
+	after := metrics.Snapshot()
+	if after["embed_fail_total"]-before["embed_fail_total"] != 1 {
+		t.Fatalf("expected embed_fail_total +1, got delta %d",
+			after["embed_fail_total"]-before["embed_fail_total"])
+	}
+	if after["embedder_up"] != 0 {
+		t.Fatalf("expected embedder_up=0 after a failed embed, got %d", after["embedder_up"])
+	}
+	// Row still lands with a NULL embedding (degrade-safe behavior preserved).
+	var nullEmb bool
+	if err := st.Pool.QueryRow(ctx,
+		`SELECT embedding IS NULL FROM evo.insights WHERE id=$1`, out.InsightID).Scan(&nullEmb); err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if !nullEmb {
+		t.Fatal("expected NULL embedding after embed failure")
+	}
+}
+
+func TestWriteInsight_EmbedSuccessSignalsMetric(t *testing.T) {
+	st := newTestStore(t)
+	a := &MemoryActivities{Store: st, Octen: fakeEmbedder(t, 1024), Logger: quietLogger()}
+	ctx := context.Background()
+
+	before := metrics.Snapshot()
+	if _, err := a.WriteInsight(ctx, MemoryWriteInput{
+		Domain: "kernel", Title: "ok-embed", Body: "embedder healthy",
+	}); err != nil {
+		t.Fatalf("WriteInsight: %v", err)
+	}
+	after := metrics.Snapshot()
+	if after["embed_ok_total"]-before["embed_ok_total"] != 1 {
+		t.Fatalf("expected embed_ok_total +1, got delta %d",
+			after["embed_ok_total"]-before["embed_ok_total"])
+	}
+	if after["embedder_up"] != 1 {
+		t.Fatalf("expected embedder_up=1 after a successful embed, got %d", after["embedder_up"])
+	}
+}
+
+func TestWriteInsight_DisabledEmbedderNotCountedAsFailure(t *testing.T) {
+	st := newTestStore(t)
+	// Empty base URL => disabled; this is a configured state, not an outage,
+	// so it must NOT bump the failure counter.
+	a := &MemoryActivities{Store: st, Octen: octen.NewClient("", "m", quietLogger()), Logger: quietLogger()}
+	ctx := context.Background()
+
+	before := metrics.Snapshot()
+	if _, err := a.WriteInsight(ctx, MemoryWriteInput{
+		Domain: "kernel", Title: "disabled", Body: "no embedder configured",
+	}); err != nil {
+		t.Fatalf("WriteInsight: %v", err)
+	}
+	after := metrics.Snapshot()
+	if d := after["embed_fail_total"] - before["embed_fail_total"]; d != 0 {
+		t.Fatalf("disabled embedder must not count as a failure, got embed_fail delta %d", d)
+	}
+}
+
+func TestEmbedBacklog_EmbedFailureSignalsMetric(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	// Land a NULL-embedding row with the embedder disabled...
+	disabled := &MemoryActivities{Store: st, Octen: octen.NewClient("", "m", quietLogger()), Logger: quietLogger()}
+	if _, err := disabled.WriteInsight(ctx, MemoryWriteInput{Domain: "kernel", Title: "x", Body: "xb"}); err != nil {
+		t.Fatal(err)
+	}
+	// ...then try to drain it with a reachable-but-broken embedder.
+	a := &MemoryActivities{Store: st, Octen: failingEmbedder(t), Logger: quietLogger()}
+	before := metrics.Snapshot()
+	out := runEmbedBacklog(t, a, EmbedBacklogInput{Batch: 10})
+	if out.Embedded != 0 {
+		t.Fatalf("expected 0 embedded on a broken embedder, got %d", out.Embedded)
+	}
+	after := metrics.Snapshot()
+	if after["embed_fail_total"]-before["embed_fail_total"] < 1 {
+		t.Fatalf("expected embed_fail_total to rise on a broken embedder, delta %d",
+			after["embed_fail_total"]-before["embed_fail_total"])
 	}
 }
 

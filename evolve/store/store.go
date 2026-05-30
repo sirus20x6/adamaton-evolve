@@ -36,6 +36,14 @@ type Store struct {
 // Open dials Postgres, registers the pgvector codec on every fresh
 // connection (so vector(N) columns bind cleanly), then runs the
 // embedded migrations idempotently.
+//
+// Idempotency + concurrency: MigrateAll wraps golang-migrate's Up(),
+// which (a) is a no-op once the schema is at its latest version (the
+// ErrNoChange case is swallowed) so re-running Open never double-applies,
+// and (b) takes a Postgres advisory lock for the duration of the apply,
+// so two processes calling Open against the same DSN at the same time
+// serialize on the lock rather than racing the schema_migrations_evo
+// table. Open is therefore safe to call from every worker on boot.
 func Open(ctx context.Context, dsn string, logger *logrus.Logger) (*Store, error) {
 	if logger == nil {
 		logger = logrus.New()
@@ -53,11 +61,37 @@ func Open(ctx context.Context, dsn string, logger *logrus.Logger) (*Store, error
 	}
 
 	if err := pgutil.MigrateAll(dsn, schemaTag, "migrations", migrations, logger); err != nil {
+		// A failed Up() can leave the version table marked "dirty" at the
+		// migration that broke. Fold that state into the error so the
+		// failure is diagnosable (which version is half-applied) instead of
+		// surfacing only the underlying driver error.
+		err = fmt.Errorf("evo store: migrate: %w%s", err, migrationStateSuffix(ctx, pool))
 		pool.Close()
-		return nil, fmt.Errorf("evo store: migrate: %w", err)
+		return nil, err
 	}
 
 	return &Store{Pool: pool, Logger: logger}, nil
+}
+
+// migrationStateSuffix returns a " (schema_migrations_evo version=N dirty=true)"
+// fragment describing the current migration version-table state, or "" if the
+// table can't be read (e.g. the very first migration failed before the table
+// existed). Best-effort and never itself errors — it only enriches an error
+// message that is already being returned.
+func migrationStateSuffix(ctx context.Context, pool *pgxpool.Pool) string {
+	if pool == nil {
+		return ""
+	}
+	var version int64
+	var dirty bool
+	// golang-migrate's pgx5 driver keeps a single-row table named
+	// schema_migrations_<tag>; the tag here is "evo".
+	row := pool.QueryRow(ctx,
+		`SELECT version, dirty FROM schema_migrations_evo LIMIT 1`)
+	if err := row.Scan(&version, &dirty); err != nil {
+		return ""
+	}
+	return fmt.Sprintf(" (schema_migrations_evo version=%d dirty=%t)", version, dirty)
 }
 
 // Close releases the pool. Safe to call on a nil receiver.
