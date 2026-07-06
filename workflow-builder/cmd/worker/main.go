@@ -20,12 +20,12 @@ import (
 	"github.com/sirus20x6/adamaton-core/config"
 	"github.com/sirus20x6/adamaton-core/envutil"
 	"github.com/sirus20x6/adamaton-core/workerregistry"
-	ta "github.com/sirus20x6/adamaton-platform/temporal/activities"
-	tw "github.com/sirus20x6/adamaton-platform/temporal/workflows"
 	wba "github.com/sirus20x6/adamaton-evolve/workflow-builder/activities"
 	"github.com/sirus20x6/adamaton-evolve/workflow-builder/executor"
 	"github.com/sirus20x6/adamaton-evolve/workflow-builder/pluginloader"
 	wbw "github.com/sirus20x6/adamaton-evolve/workflow-builder/workflows"
+	ta "github.com/sirus20x6/adamaton-platform/temporal/activities"
+	tw "github.com/sirus20x6/adamaton-platform/temporal/workflows"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
 )
@@ -138,6 +138,22 @@ func main() {
 		wbw.PluginMutatingLookup = func(name string) bool {
 			n := loader.Get(name)
 			return n != nil && n.Mutating
+		}
+		// Wire dangerous-plugin lookup so the dynamic activity gate can
+		// deny plugins whose manifest declares `dangerous: true` unless
+		// the operator opted them in via
+		// WB_DYNAMIC_ALLOWED_DANGEROUS_PLUGINS. Deny-by-default mirrors
+		// the policy applied to state-mutating hardcoded activities.
+		wbw.PluginDangerousLookup = func(name string) bool {
+			n := loader.Get(name)
+			return n != nil && n.Dangerous
+		}
+		// Load the operator-tunable activity policy (extra allowlist
+		// entries + dangerous-plugin opt-ins) from the environment.
+		policy := wbw.LoadDynamicActivityPolicyFromEnv()
+		if len(policy.ExtraAllowedActivities) > 0 || len(policy.AllowedDangerousPlugins) > 0 {
+			log.Printf("dynamic activity policy: %d extra allowed activities, %d dangerous plugins opted in",
+				len(policy.ExtraAllowedActivities), len(policy.AllowedDangerousPlugins))
 		}
 	})
 
@@ -370,13 +386,13 @@ func logPluginExecutorHealth(logger *logrus.Logger, loader *pluginloader.Loader)
 
 	delegatorURL := os.Getenv("GOGENTS_DELEGATOR_URL")
 	logger.WithFields(logrus.Fields{
-		"go_function_plugins":  counts["go_function"],
-		"agent_prompt_plugins": counts["agent_prompt"],
-		"http_request_plugins": counts["http_request"],
-		"n8n_bridge_plugins":   counts["n8n_bridge"],
-		"other_plugins":        counts["other"],
-		"delegator_url":        delegatorURL,
-		"delegator_url_set":    delegatorURL != "",
+		"go_function_plugins":   counts["go_function"],
+		"agent_prompt_plugins":  counts["agent_prompt"],
+		"http_request_plugins":  counts["http_request"],
+		"n8n_bridge_plugins":    counts["n8n_bridge"],
+		"other_plugins":         counts["other"],
+		"delegator_url":         delegatorURL,
+		"delegator_url_set":     delegatorURL != "",
 		"private_addrs_allowed": os.Getenv("GOGENTS_HTTP_EXECUTOR_ALLOW_PRIVATE") == "true",
 	}).Info("plugin executor health")
 }

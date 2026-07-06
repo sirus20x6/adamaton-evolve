@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	ta "github.com/sirus20x6/adamaton-platform/temporal/activities"
 	wba "github.com/sirus20x6/adamaton-evolve/workflow-builder/activities"
 	"github.com/sirus20x6/adamaton-evolve/workflow-builder/activityregistry"
 	"github.com/sirus20x6/adamaton-evolve/workflow-builder/workflowstore"
+	ta "github.com/sirus20x6/adamaton-platform/temporal/activities"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 )
@@ -54,8 +54,9 @@ var PluginMutatingLookup func(nodeName string) bool
 // This is the bridge between the JSON definition and Temporal's activity
 // registry.
 //
-// Only entries that are also on the allowlist (allowedDynamicActivities)
-// belong here — IsDynamicActivityAllowed denies state-mutating activities
+// Only entries that are also on the allowlist (defaultAllowedDynamicActivities
+// in activity_policy.go, plus operator additions) belong here —
+// IsDynamicActivityAllowed denies state-mutating activities
 // before this map is consulted, so any entry rejected by the allowlist is
 // dead code that misleads readers into thinking the activity is reachable
 // from a visual-builder workflow. Pass-through entries to the static
@@ -72,175 +73,6 @@ var activityFuncMap = map[string]interface{}{
 	// Static (Go-defined) workflows call it directly.
 }
 
-// allowedDynamicActivities is the explicit allowlist of activities that may be
-// invoked from user-defined (visual builder) workflows. The default policy is
-// deny-by-default: only read-only / analysis activities are allowed.
-//
-// Action activities that mutate external state (Merge, BlockMerge, Approve,
-// RequestChanges, AddLabel, SetCommitStatus, NotifySlack, CommentForHumanReview)
-// and role-gating activities (ApprovalGate, MultiApprovalGate,
-// QuorumApprovalGate, AssignReviewerByRole, NotifyRole, Escalation,
-// RolePolicyCheck, RoleRouter) are intentionally NOT in this list. Operators
-// who want to expose them must opt in by editing this map and rebuilding.
-//
-// Plugin-defined nodes (executor types like agent_prompt, http_request,
-// n8n_bridge) are not in the static registry and are dispatched via
-// PluginActivity. They are allowed by default because they are declared by the
-// operator in YAML — see IsDynamicActivityAllowed for the dispatch logic.
-//
-// TODO(security): consider adding a `dangerous: true` flag on plugin YAML and
-// rejecting those by default, mirroring the deny-by-default policy applied to
-// hardcoded activities.
-var allowedDynamicActivities = map[string]bool{
-	// --- Data fetching (read-only) ---
-	// Note: FetchPRMetadataActivity, FetchFileTreeActivity, and
-	// FetchCommitHistoryActivity were renamed to PRMetadataAnalysis,
-	// FileTreeAnalysis, and CommitHistoryAnalysis (Pass 9-10 plugin YAML
-	// renames). The new names are agent_prompt-based plugin stubs that
-	// reach the dynamic dispatcher via the plugin-fallthrough branch of
-	// IsDynamicActivityAllowed; they don't need explicit allowlist
-	// entries because the allowlist exists to gate state-mutating
-	// activities, and analysis stubs are read-only.
-	"FetchDiffActivity": true,
-
-	// --- Security checks (read-only analysis) ---
-	"SecurityCheckActivity":           true,
-	"SecretsDetectionActivity":        true,
-	"SQLInjectionCheckActivity":       true,
-	"XSSCheckActivity":                true,
-	"AuthCheckActivity":               true,
-	"CryptoCheckActivity":             true,
-	"DependencyVulnCheckActivity":     true,
-	"InputValidationCheckActivity":    true,
-	"DeserializationCheckActivity":    true,
-
-	// --- C/C++ checks ---
-	"ConstCheckActivity":              true,
-	"MemorySafetyCheckActivity":       true,
-	"BufferOverflowCheckActivity":     true,
-	"RAIICheckActivity":               true,
-	"UndefinedBehaviorCheckActivity":  true,
-	"CppCastCheckActivity":            true,
-	"MoveSemanticCheckActivity":       true,
-	"ThreadSafetyCppCheckActivity":    true,
-	"STLUsageCheckActivity":           true,
-	"HeaderGuardCheckActivity":        true,
-	"CppModernizationCheckActivity":   true,
-	"ExceptionSafetyCheckActivity":    true,
-	"VirtualDestructorCheckActivity":  true,
-
-	// --- Build & CI ---
-	"CompilationCheckActivity":          true,
-	"LinkCheckActivity":                 true,
-	"CMakeCheckActivity":                true,
-	"MakefileCheckActivity":             true,
-	"CIConfigCheckActivity":             true,
-	"DependencyResolutionCheckActivity": true,
-	"ABICompatibilityCheckActivity":     true,
-	"CrossCompileCheckActivity":         true,
-
-	// --- Performance ---
-	"PerformanceCheckActivity":           true,
-	"AlgorithmicComplexityCheckActivity": true,
-	"MemoryAllocCheckActivity":           true,
-	"N1QueryCheckActivity":               true,
-	"ConcurrencyCheckActivity":           true,
-	"CachingOpportunityCheckActivity":    true,
-	"IOEfficiencyCheckActivity":          true,
-
-	// --- Code Quality ---
-	"DeadCodeCheckActivity":         true,
-	"DuplicationCheckActivity":      true,
-	"NamingConventionCheckActivity": true,
-	"ComplexityCheckActivity":       true,
-	"MagicNumberCheckActivity":      true,
-	"ErrorHandlingCheckActivity":    true,
-	"LoggingCheckActivity":          true,
-	"TODOCheckActivity":             true,
-
-	// --- Testing ---
-	"TestCoverageCheckActivity": true,
-	"TestQualityCheckActivity":  true,
-	"MockingCheckActivity":      true,
-	"FlakyTestCheckActivity":    true,
-	"TestNamingCheckActivity":   true,
-	"BenchmarkCheckActivity":    true,
-
-	// --- Architecture ---
-	"SOLIDCheckActivity":           true,
-	"CouplingCheckActivity":        true,
-	"APIDesignCheckActivity":       true,
-	"LayerViolationCheckActivity":  true,
-	"DesignPatternCheckActivity":   true,
-	"MigrationSafetyCheckActivity": true,
-
-	// --- Compliance & Legal ---
-	"GDPRCheckActivity":          true,
-	"LicenseCheckActivity":       true,
-	"AuditTrailCheckActivity":    true,
-	"DataRetentionCheckActivity": true,
-	"ExportControlCheckActivity": true,
-
-	// --- Go-specific ---
-	"GoErrorHandlingCheckActivity": true,
-	"GoroutineLeakCheckActivity":   true,
-	"GoRaceCheckActivity":          true,
-	"GoContextCheckActivity":       true,
-	"GoInterfaceCheckActivity":     true,
-	"GoModuleCheckActivity":        true,
-
-	// --- Python-specific ---
-	"PythonTypeCheckActivity":      true,
-	"PythonAsyncCheckActivity":     true,
-	"PythonImportCheckActivity":    true,
-	"PythonSecurityCheckActivity":  true,
-	"PythonPackagingCheckActivity": true,
-
-	// --- JavaScript / TypeScript ---
-	"TypeSafetyCheckActivity":   true,
-	"ReactCheckActivity":        true,
-	"BundleSizeCheckActivity":   true,
-	"NodeSecurityCheckActivity": true,
-	"AsyncAwaitCheckActivity":   true,
-
-	// --- Rust ---
-	"RustUnsafeCheckActivity":   true,
-	"RustLifetimeCheckActivity": true,
-	"RustErrorCheckActivity":    true,
-	"RustClippyCheckActivity":   true,
-
-	// --- DevOps & Infrastructure ---
-	"DockerfileCheckActivity":  true,
-	"KubernetesCheckActivity":  true,
-	"TerraformCheckActivity":   true,
-	"HelmCheckActivity":        true,
-	"EnvConfigCheckActivity":   true,
-
-	// --- Documentation ---
-	"APIDocCheckActivity":       true,
-	"ChangelogCheckActivity":    true,
-	"ReadmeCheckActivity":       true,
-	"DeprecationCheckActivity":  true,
-
-	// --- Accessibility ---
-	"WCAGCheckActivity":         true,
-	"ScreenReaderCheckActivity": true,
-	"KeyboardNavCheckActivity":  true,
-
-	// --- Agent resources (read-only quota / availability queries) ---
-	// Note: DelegateToAgent / DelegateWithFallback / ParallelDelegate
-	// invoke external agents and are NOT included here. Add explicitly if
-	// the operator wants to expose them.
-	//
-	// CheckAgentAvailabilityActivity, SelectBestAgentActivity, and
-	// GetAgentQuotaActivity were renamed by Stream F to
-	// AgentAvailabilityAnalysis, BestAgentSelectionAnalysis, and
-	// AgentQuotaAnalysis. The new names are agent_prompt-based plugin
-	// stubs and reach the dynamic dispatcher via the plugin-fallthrough
-	// branch of IsDynamicActivityAllowed (read-only, so explicit allowlist
-	// entries aren't required).
-}
-
 // IsDynamicActivityAllowed reports whether a visual-builder workflow may call
 // an activity directly. The decision is:
 //
@@ -249,26 +81,43 @@ var allowedDynamicActivities = map[string]bool{
 //     keeps a malformed payload from sneaking past via the
 //     plugin-fallthrough branch and turning into an opaque
 //     PluginActivity dispatch with no node name).
-//  2. If the activity is in the explicit allowlist, allow it.
+//  2. If the activity is in the built-in allowlist
+//     (defaultAllowedDynamicActivities) or the operator-configured
+//     extension (DynamicActivityPolicy.ExtraAllowedActivities), allow it.
 //  3. If the activity is in the static activity registry but NOT in the
 //     allowlist, deny it (this catches state-mutating activities like
 //     MergeActivity, ApproveActivity, ApprovalGateActivity, etc.).
-//  4. Otherwise (the activity is unknown to the registry), treat it as a
-//     plugin-defined node declared by the operator in YAML and allow it.
-//     See the TODO on allowedDynamicActivities for a future opt-in
-//     mechanism that would harden this branch.
+//  4. Otherwise the activity is a plugin/operator-defined node. If the
+//     plugin manifest declares `dangerous: true` (surfaced via
+//     PluginDangerousLookup), deny it unless the operator has opted the
+//     plugin in via DynamicActivityPolicy.AllowedDangerousPlugins.
+//     Non-dangerous plugins are allowed: they were declared by the
+//     operator in YAML.
+//
+// Policy configuration lives in activity_policy.go; operators tune it via
+// WB_DYNAMIC_EXTRA_ALLOWED_ACTIVITIES / WB_DYNAMIC_ALLOWED_DANGEROUS_PLUGINS
+// without rebuilding.
 func IsDynamicActivityAllowed(activityName string) bool {
 	if activityName == "" {
 		return false
 	}
-	if allowedDynamicActivities[activityName] {
+	if defaultAllowedDynamicActivities[activityName] ||
+		activityPolicy.ExtraAllowedActivities[activityName] {
 		return true
 	}
 	if activityregistry.ByName(activityName) != nil {
 		// Registered but not on the allowlist -> denied.
 		return false
 	}
-	// Not in the static registry: treat as a plugin/operator-defined node.
+	// Not in the static registry: a plugin/operator-defined node. Plugins
+	// whose manifest declares dangerous:true are deny-by-default and need
+	// an explicit operator opt-in. A nil PluginDangerousLookup (processes
+	// without a plugin loader, e.g. save-time validators) treats plugins
+	// as non-dangerous; the worker always wires the hook before executing
+	// anything.
+	if PluginDangerousLookup != nil && PluginDangerousLookup(activityName) {
+		return activityPolicy.AllowedDangerousPlugins[activityName]
+	}
 	return true
 }
 
