@@ -1,0 +1,53 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+concurrency:
+  group: ci-evolve-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: evolve
+      # Sibling checkouts satisfy the relative `replace ../../<repo>` lines in
+      # each module's go.mod (layout: <workdir>/evolve/<module> + <workdir>/<sibling>).
+      - uses: actions/checkout@v4
+        with:
+          repository: sirus20x6/adamaton-core
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: core
+      - uses: actions/checkout@v4
+        with:
+          repository: sirus20x6/adamaton-knowledge
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: knowledge
+      - uses: actions/checkout@v4
+        with:
+          repository: sirus20x6/adamaton-deepresearch
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: deepresearch
+      - uses: actions/checkout@v4
+        with:
+          repository: sirus20x6/adamaton-delegator
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: delegator
+      - uses: actions/checkout@v4
+        with:
+          repository: sirus20x6/adamaton-platform
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: platform
+      - name: vet, build, and test all modules
+        env:
+          GOGENTS_SKIP_DOCKER_TESTS: "1"
+          GOFLAGS: -mod=mod
+        run: |
+          cd evolve
+          find . -name go.mod -not -path '*/vendor/*' | while read -r m; do
+            d=$(dirname "$m")
+            echo "== $d"
+            (cd "$d" && GOWORK=off go vet ./... && GOWORK=off go build ./... && GOWORK=off go test ./...) || exit 1
+          done
