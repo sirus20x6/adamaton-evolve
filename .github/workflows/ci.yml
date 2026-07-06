@@ -15,31 +15,15 @@ jobs:
           path: evolve
       # Sibling checkouts satisfy the relative `replace ../../<repo>` lines in
       # each module's go.mod (layout: <workdir>/evolve/<module> + <workdir>/<sibling>).
-      - uses: actions/checkout@v4
-        with:
-          repository: sirus20x6/adamaton-core
-          token: ${{ secrets.GITHUB_TOKEN }}
-          path: core
-      - uses: actions/checkout@v4
-        with:
-          repository: sirus20x6/adamaton-knowledge
-          token: ${{ secrets.GITHUB_TOKEN }}
-          path: knowledge
-      - uses: actions/checkout@v4
-        with:
-          repository: sirus20x6/adamaton-deepresearch
-          token: ${{ secrets.GITHUB_TOKEN }}
-          path: deepresearch
-      - uses: actions/checkout@v4
-        with:
-          repository: sirus20x6/adamaton-delegator
-          token: ${{ secrets.GITHUB_TOKEN }}
-          path: delegator
-      - uses: actions/checkout@v4
-        with:
-          repository: sirus20x6/adamaton-platform
-          token: ${{ secrets.GITHUB_TOKEN }}
-          path: platform
+      # secrets.GITHUB_TOKEN is scoped to THIS repo only and cannot read the
+      # sibling private repos, so clone them with the self-hosted runner's own
+      # ambient git credentials (runner user = sirus on the workstation).
+      - name: checkout siblings
+        run: |
+          for r in core knowledge deepresearch delegator platform; do
+            rm -rf "$GITHUB_WORKSPACE/$r"
+            git clone --depth 1 "git@github.com:sirus20x6/adamaton-$r.git" "$GITHUB_WORKSPACE/$r"
+          done
       - name: vet, build, and test all modules
         env:
           GOGENTS_SKIP_DOCKER_TESTS: "1"
