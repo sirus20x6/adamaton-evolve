@@ -8,9 +8,9 @@ require (
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/rs/cors v1.11.1
 	github.com/sirupsen/logrus v1.9.4
-	github.com/stretchr/testify v1.11.1
 	github.com/sirus20x6/adamaton-core v0.0.0
 	github.com/sirus20x6/adamaton-platform/temporal v0.0.0
+	github.com/stretchr/testify v1.11.1
 	go.temporal.io/sdk v1.43.0
 	gopkg.in/yaml.v3 v3.0.1
 )
@@ -37,7 +37,7 @@ require (
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
 	github.com/go-logr/logr v1.4.3 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
-	github.com/go-ole/go-ole v1.2.6 // indirect
+	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/go-resty/resty/v2 v2.17.2 // indirect
 	github.com/go-viper/mapstructure/v2 v2.4.0 // indirect
 	github.com/gogo/protobuf v1.3.2 // indirect
@@ -107,20 +107,19 @@ require (
 	google.golang.org/protobuf v1.36.11 // indirect
 )
 
-
 replace (
 	github.com/sirus20x6/adamaton-core => ../../core
-	github.com/sirus20x6/adamaton-knowledge/skills => ../../knowledge/skills
-	github.com/sirus20x6/adamaton-knowledge/skills-rae => ../../knowledge/skills-rae
-	github.com/sirus20x6/adamaton-knowledge/reindex => ../../knowledge/reindex
-	github.com/sirus20x6/adamaton-knowledge/r2g => ../../knowledge/r2g
 	github.com/sirus20x6/adamaton-deepresearch/nano-research => ../../deepresearch/nano-research
 	github.com/sirus20x6/adamaton-delegator/delegator => ../../delegator/delegator
 	github.com/sirus20x6/adamaton-delegator/mcp => ../../delegator/mcp
 	github.com/sirus20x6/adamaton-evolve/evolve => ../../evolve/evolve
 	github.com/sirus20x6/adamaton-evolve/workflow-builder => ../../evolve/workflow-builder
+	github.com/sirus20x6/adamaton-knowledge/r2g => ../../knowledge/r2g
+	github.com/sirus20x6/adamaton-knowledge/reindex => ../../knowledge/reindex
+	github.com/sirus20x6/adamaton-knowledge/skills => ../../knowledge/skills
+	github.com/sirus20x6/adamaton-knowledge/skills-rae => ../../knowledge/skills-rae
 	github.com/sirus20x6/adamaton-platform/dashboard => ../../platform/dashboard
-	github.com/sirus20x6/adamaton-platform/plugin-host => ../../platform/plugin-host
 	github.com/sirus20x6/adamaton-platform/dispatch => ../../platform/dispatch
+	github.com/sirus20x6/adamaton-platform/plugin-host => ../../platform/plugin-host
 	github.com/sirus20x6/adamaton-platform/temporal => ../../platform/temporal
 )
